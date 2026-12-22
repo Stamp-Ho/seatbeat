@@ -1,8 +1,10 @@
 # Supabase 초기화 및 재구축
 
-Supabase SQL Editor에서 아래 파일 내용을 **0 → 7 순서로 하나씩** 실행한다. 각 파일의 성공을 확인한 후 다음 파일로 넘어간다. `migrations` 디렉토리의 SQL을 추가로 실행하지 않는다. 1~4번과 6~7번은 해당 마이그레이션을 순서대로 실행할 수 있도록 복사한 파일이다.
+Supabase SQL Editor에서 아래 파일 내용을 **0 → 8 순서로 하나씩** 실행한다. 각 파일의 성공을 확인한 후 다음 파일로 넘어간다. `migrations` 디렉토리의 SQL을 추가로 실행하지 않는다. 1~4번과 6~8번은 해당 마이그레이션을 순서대로 실행할 수 있도록 복사한 파일이다.
 
 이미 0~5번을 실행했다면 **6번과 7번을 추가 실행**한다. 6번까지 실행했다면 **7번만 추가 실행**한다. 이 변경 때문에 초기화할 필요는 없다.
+
+Mattermost 선점 알림을 사용하려면 이후 **8번을 추가 실행**한다. 이미 0~7번을 적용했다면 8번만 실행한다. 반별 서버 설정은 [Mattermost 알림 설정](../docs/Mattermost%20알림%20설정.md)을 참고한다.
 
 | 순서 | 파일 | 작업 |
 | --- | --- | --- |
@@ -14,6 +16,7 @@ Supabase SQL Editor에서 아래 파일 내용을 **0 → 7 순서로 하나씩*
 | 5 | [5_enable_realtime.sql](5_enable_realtime.sql) | Realtime publication 등록 및 API 스키마 캐시 새로고침 |
 | 6 | [6_admin_scope_and_roles.sql](6_admin_scope_and_roles.sql) | type 컬럼 제거, 하위 Role 관리, 교사 Role 부여 제한, 반별 링크 등록 정책 |
 | 7 | [7_allow_common_dashboard_links.sql](7_allow_common_dashboard_links.sql) | 최고 관리자의 전체 반 공통 링크/공지 등록 허용 |
+| 8 | [8_mattermost_seat_notifications.sql](8_mattermost_seat_notifications.sql) | 좌석 선점 상실 조원 스냅샷과 Mattermost 알림 기록 |
 
 **0번은 데이터가 영구 삭제되는 초기화 SQL이다.** `global` 스키마 자체와 `public`, `auth.users`는 유지한다. 테이블에 딸린 제약·인덱스·트리거·정책은 함께 삭제되며, `CASCADE` 때문에 삭제 대상에 의존하는 다른 객체도 삭제될 수 있다. 확장 모듈 소유 객체는 직접 삭제하지 않는다.
 

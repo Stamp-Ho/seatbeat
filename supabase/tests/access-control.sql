@@ -49,6 +49,8 @@ INSERT INTO global.seat_allocations(id, round_id, seat_code, group_id, bid_price
 INSERT INTO global.song_records(id, class_id, user_id) OVERRIDING SYSTEM VALUE VALUES (960001, 910001, 920004);
 INSERT INTO global.song_chats(song_record_id, user_id, nickname, message) VALUES (960001, 920004, 'test', 'test');
 INSERT INTO global.dashboard_links(class_id, title, url) VALUES (910001, 'test', 'https://example.com');
+UPDATE global.users SET mattermost_username = 'victim.one' WHERE id = 920007;
+UPDATE global.users SET mattermost_username = 'victim-two' WHERE id = 920008;
 
 -- KST boundaries and session timezone independence, including overnight/weekends.
 SET LOCAL TIME ZONE 'UTC';
@@ -72,13 +74,29 @@ SELECT pg_temp.expect_error('SELECT global.lock_seat_round_for_write(930001)', '
 SELECT pg_temp.expect_error('SELECT global.place_bid_with_shield(950004, 940001)', '42501');
 SELECT pg_temp.expect_error('SELECT global.place_bid_with_shield(950001, 940002)', '42501');
 SELECT pg_temp.expect_error('SELECT global.place_bid_with_shield(950001, 940003)', 'P0001');
-SELECT global.place_bid_with_shield(950002, 940001);
+SELECT pg_temp.assert_true((global.place_bid_with_shield(950002, 940001)->>'notification_id')::bigint IS NOT NULL, 'successful displacement returns notification id');
 SELECT pg_temp.assert_true((SELECT bid_price = 2000 AND group_id = 940001 FROM global.seat_allocations WHERE id = 950002), 'bid sums both balances and increment');
 SELECT pg_temp.assert_true((SELECT group_id IS NULL AND bid_price = 0 FROM global.seat_allocations WHERE id = 950003), 'old seat cleared');
 SELECT pg_temp.assert_true((SELECT count(*) = 1 AND min(user_id) = 920004 FROM global.seat_bid_histories WHERE round_id = 930001), 'history uses session identity');
+SELECT pg_temp.expect_error('SELECT * FROM global.seat_loss_notifications', '42501');
 UPDATE global.seat_allocations SET bid_price = 0 WHERE id = 950002;
 SELECT pg_temp.assert_true((SELECT bid_price = 2000 FROM global.seat_allocations WHERE id = 950002), 'user cannot directly overwrite bid price');
 SELECT pg_temp.expect_error('SELECT global.place_bid_with_shield(950002, 940001)', 'P0001');
+RESET ROLE;
+
+SELECT pg_temp.assert_true((SELECT count(*) = 1 FROM global.seat_loss_notifications), 'one event per displaced group');
+SELECT pg_temp.assert_true((SELECT class_id = 910001 AND payload->>'previous_group' = 'A2'
+  AND payload->'recipients'->0->>'mattermost_username' = 'victim.one'
+  AND payload->'recipients'->1->>'mattermost_username' = 'victim-two'
+  FROM global.seat_loss_notifications), 'notification snapshots actual displaced members and class');
+UPDATE global.users SET mattermost_username = 'renamed.user' WHERE id = 920007;
+SELECT pg_temp.assert_true((SELECT payload->'recipients'->0->>'mattermost_username' = 'victim.one'
+  FROM global.seat_loss_notifications), 'later profile changes do not corrupt a committed event');
+SET LOCAL ROLE service_role;
+WITH claimed AS (UPDATE global.seat_loss_notifications SET status = 'sending' WHERE status = 'pending' RETURNING id)
+SELECT pg_temp.assert_true((SELECT count(*) FROM claimed) = 1, 'service role claims event');
+WITH claimed AS (UPDATE global.seat_loss_notifications SET status = 'sending' WHERE status = 'pending' RETURNING id)
+SELECT pg_temp.assert_true((SELECT count(*) FROM claimed) = 0, 'same event cannot be claimed twice');
 RESET ROLE;
 
 -- A failed history insert must roll back seat updates as part of the same RPC.
@@ -91,6 +109,7 @@ SELECT pg_temp.assert_true((SELECT group_id = 940001 AND bid_price = 2000 FROM g
 SELECT pg_temp.assert_true((SELECT group_id IS NULL FROM global.seat_allocations WHERE id = 950001), 'failed RPC preserved target');
 RESET ROLE;
 DROP TRIGGER test_reject_history ON global.seat_bid_histories;
+SELECT pg_temp.assert_true((SELECT count(*) = 1 FROM global.seat_loss_notifications), 'failed bid leaves no notification');
 
 -- Seat positions are permutations of actual group IDs and do not reset shields.
 SELECT set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000004', true);
@@ -118,6 +137,7 @@ SELECT pg_temp.assert_true((global.gamble_bid(950002)->'record'->>'bid_price')::
 SELECT pg_temp.assert_true((SELECT count(*) = 2 FROM global.seat_bid_histories WHERE round_id = 930001), 'one gamble history per RPC');
 SELECT pg_temp.expect_error('SELECT global.gamble_bid(950004)', '42501');
 RESET ROLE;
+SELECT pg_temp.assert_true((SELECT count(*) = 1 FROM global.seat_loss_notifications), 'gamble does not send seat-loss notifications');
 
 -- Teacher may update students, but may not promote a student to teacher or edit self.
 SELECT set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000003', true);
@@ -189,6 +209,12 @@ RESET ROLE;
 UPDATE global.users SET status = 'INACTIVE' WHERE id = 920002;
 SELECT pg_temp.expect_error($sql$UPDATE global.users SET status = 'INACTIVE' WHERE id = 920001$sql$, '23514');
 SELECT pg_temp.expect_error('DELETE FROM global.users WHERE id = 920001', '23514');
+
+UPDATE global.seat_allocations SET is_locked = false, updated_at = clock_timestamp() - interval '2 seconds' WHERE id = 950001;
+SET LOCAL ROLE authenticated;
+SELECT pg_temp.assert_true(global.place_bid_with_shield(950001, 940002)->>'notification_id' IS NULL, 'empty seat bid has no notification');
+RESET ROLE;
+SELECT pg_temp.assert_true((SELECT count(*) = 1 FROM global.seat_loss_notifications), 'empty seat placement leaves notification count unchanged');
 
 -- Archiving keeps reads available and blocks writes even with owner privileges.
 UPDATE global.classes SET status = 'ARCHIVED' WHERE id = 910001;

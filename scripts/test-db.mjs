@@ -64,8 +64,8 @@ try {
       INSERT INTO global.classes(generation, class_number) VALUES (1, 1);
       CREATE FUNCTION global.reset_probe() RETURNS integer LANGUAGE sql AS 'SELECT 1';
     `);
-    const numbered = (await readdir("supabase")).filter((n) => /^[0-7]_.*\.sql$/.test(n)).sort();
-    if (numbered.length !== 8) throw new Error("Expected numbered SQL files 0 through 7.");
+    const numbered = (await readdir("supabase")).filter((n) => /^[0-8]_.*\.sql$/.test(n)).sort();
+    if (numbered.length !== 9) throw new Error("Expected numbered SQL files 0 through 8.");
     for (let cycle = 1; cycle <= 2; cycle++) {
       for (const name of numbered) {
         await db.exec(await readFile(`supabase/${name}`, "utf8"));

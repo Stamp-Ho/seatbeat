@@ -1,6 +1,8 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import { after } from "next/server";
+import { deliverSeatLossNotification } from "@/utils/mattermost-server";
 import { requireAuth } from "@/utils/auth";
 import { requireClassAccess } from "@/utils/auth/guards";
 import { createClient } from "@/utils/supabase/server";
@@ -196,6 +198,15 @@ export async function placeBid(request: BidRequest) {
       p_allocation_id: request.allocationId, p_next_group_id: request.nextGroupId,
     });
     if (error) throw new Error(error.message);
+    if (typeof data?.notification_id === "number") {
+      const eventId = data.notification_id;
+      try {
+        after(async () => {
+          try { await deliverSeatLossNotification(eventId); }
+          catch { console.error("Mattermost notification processing failed", { eventId }); }
+        });
+      } catch { console.error("Mattermost notification scheduling failed", { eventId }); }
+    }
     revalidatePath("/seats");
     return data;
   });

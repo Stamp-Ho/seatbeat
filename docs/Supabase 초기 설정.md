@@ -2,7 +2,7 @@
 
 기존 12반 데이터 이관은 하지 않는다. 아래 절차는 새 프로젝트를 대상으로 한다.
 
-기존 `global` 테이블을 모두 삭제하고 재구축할 때는 [번호순 실행 안내](../supabase/README.md)에 따라 `supabase/0_*.sql`부터 `7_*.sql`까지 실행한다. 기존 0~5번 실행 환경에는 6~7번을, 6번까지 실행한 환경에는 7번만 추가 실행한다. 이 경로와 아래 마이그레이션 경로 중 하나만 사용한다.
+기존 `global` 테이블을 모두 삭제하고 재구축할 때는 [번호순 실행 안내](../supabase/README.md)에 따라 `supabase/0_*.sql`부터 `8_*.sql`까지 실행한다. 기존 0~5번 실행 환경에는 6~8번을, 6번까지 실행한 환경에는 7~8번을, 7번까지 실행한 환경에는 8번만 추가 실행한다. 이 경로와 아래 마이그레이션 경로 중 하나만 사용한다.
 
 이미 테이블이 생성되어 있지만 함수가 없는 환경은 첫 마이그레이션을 적용한 상태와 다르다. 첫 파일에는 테이블뿐 아니라 인증 프로필 함수·트리거·RLS·권한 설정도 포함되어 있으므로, 테이블이 있다는 이유만으로 건너뛰거나 전체를 재실행하지 않는다. 먼저 `supabase/inspect-existing-schema.sql`을 SQL Editor에서 실행해 구조를 확인하고, 결과에 맞는 보완 SQL을 적용한 후 최초 관리자를 생성한다. 점검 SQL은 데이터를 변경하지 않는다.
 
@@ -12,7 +12,7 @@
 2. API 설정의 **Exposed schemas**에 `global`을 추가한다. 애플리케이션 테이블은 `public`에 만들지 않는다.
 3. Realtime을 사용할 때 `supabase_realtime` publication에 `global.seat_allocations`, `global.seat_bid_histories`, `global.song_records`, `global.song_chats`를 등록한다. 테이블 추가 여부는 Dashboard에서 확인한 뒤 설정한다. publication 등록 자체가 접근 권한을 부여하지는 않으며 RLS가 별도로 적용된다.
 
-적용 순서는 다음과 같다. 새 프로젝트에는 여섯 파일을 모두 적용한다. 이미 적용한 파일은 건너뛴다.
+적용 순서는 다음과 같다. 새 프로젝트에는 일곱 파일을 모두 적용한다. 이미 적용한 파일은 건너뛴다.
 
 1. `20261221173000_create_global_schema.sql`
 2. `20261222090000_enforce_archived_class_read_only.sql`
@@ -20,8 +20,9 @@
 4. `20261222110000_seat_management.sql`
 5. `20261222150000_admin_scope_and_roles.sql`
 6. `20261222170000_allow_common_dashboard_links.sql`
+7. `20261223090000_mattermost_seat_notifications.sql`
 
-좌석 입찰·도박·회차 생성·세부 자리 변경 RPC는 마이그레이션에 포함되어 있다. 업무 시간은 주말을 포함한 매일 KST 09~18시이며, 도박은 현재 앱의 20% +2,500원 / 80% -500원 규칙을 DB에서 결정한다. 노래 UI는 아직 전환 중이다. 기존 단일 반 Mattermost 알림은 다중 반 오발송을 막기 위해 연결하지 않았으며 반별 웹훅 설정이 마련되면 별도로 연동한다.
+좌석 입찰·도박·회차 생성·세부 자리 변경 RPC는 마이그레이션에 포함되어 있다. 업무 시간은 주말을 포함한 매일 KST 09~18시이며, 도박은 현재 앱의 20% +2,500원 / 80% -500원 규칙을 DB에서 결정한다. 노래 UI는 아직 전환 중이다. Mattermost 알림은 8번 SQL과 반별 서버 웹훅 설정으로 연결한다. docs/Mattermost 알림 설정.md를 참고한다.
 
 ## 2. 환경 변수
 
@@ -34,6 +35,8 @@
 | `SUPABASE_SERVICE_ROLE_KEY` | 서버의 Auth 관리자 작업과 초기 관리자 생성 |
 | `INITIAL_USER_PASSWORD` | 일괄 등록·비밀번호 초기화용 공개 초기값 `ssafy123` |
 | `GOOGLE_YOUTUBE_API_KEY` | 노래 검색용 서버 API 키 |
+| `MATTERMOST_CLASS_WEBHOOKS` | 반 DB ID별 Incoming Webhook URL JSON 맵, 서버 전용 |
+| `APP_URL` | 좌석 알림 링크용 서비스 주소 |
 
 서비스 롤 키와 비밀번호에는 `NEXT_PUBLIC_` 접두사를 붙이지 않는다. 키·비밀번호를 저장소에 커밋하지 않는다.
 
