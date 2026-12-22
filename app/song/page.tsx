@@ -21,9 +21,17 @@ export default async function SongPage() {
     .eq("status", "singing")
     .maybeSingle();
 
+  let roomTitle = "노래방";
+  if (profile.role !== "super_admin") {
+    const { data: classRow, error } = await supabase.from("classes")
+      .select("class_number").eq("id", profile.class_id).single();
+    if (error) throw new Error(`반 정보 조회 실패: ${error.message}`);
+    roomTitle = `${classRow.class_number}반의 노래방`;
+  }
   const userInfo = {
     name: profile.username,
-    role: profile.role
+    role: profile.role,
+    roomTitle,
   };
 
   // 4. 실시간 동기화 클라이언트 래퍼로 렌더링

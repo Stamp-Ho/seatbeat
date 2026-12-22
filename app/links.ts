@@ -18,7 +18,7 @@ export const MainLinks = [
   {
     badge: "SONG QUEUE",
     title: "노래 큐",
-    description: "12반의 노래방",
+    description: "노래 신청과 실시간 채팅",
     url: "/song",
     icon: MicVocal,
     bgColor:

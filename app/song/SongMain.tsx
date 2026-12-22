@@ -17,7 +17,7 @@ const RandomSelectModal = dynamic(() => import('./RandomSelectModal'), {
 export default function SongMain({
 	user,
 }: {
-	user: { name: string; role: string };
+	user: { name: string; role: string; roomTitle?: string };
 }) {
 	const supabase = useMemo(() => createClient(), []);
 	const [isRecordModalOpen, setIsRecordModalOpen] = useState(false);
@@ -105,11 +105,7 @@ export default function SongMain({
 						<div>
 							<h1 className="text-xl sm:text-2xl font-bold text-slate-800 flex items-center gap-2">
 								<MicVocal className="w-6 h-6 text-ssafy-blue" />
-								SSAFY{' '}
-								<span className="text-ssafy-blue font-extrabold">
-									12반
-								</span>{' '}
-								노래 큐
+								{user.roomTitle ?? "노래방"}
 							</h1>
 							<p className="text-xs text-slate-400 font-medium mt-0.5">
 								노래 빼기 없음!!! 🔥

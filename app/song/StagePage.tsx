@@ -26,7 +26,7 @@ export default function StagePage({
 	user,
 }: {
 	stageData: any;
-	user: { name: string; role: string };
+	user: { name: string; role: string; roomTitle?: string };
 }) {
 	const supabase = useMemo(() => createClient(), []);
 	const chatListRef = useRef<HTMLDivElement | null>(null);
@@ -44,7 +44,7 @@ export default function StagePage({
 	>([
 		{
 			id: '1',
-			sender: 'SSAFY 12반 Bot',
+			sender: `${user.roomTitle ?? "노래방"} Bot`,
 			text: '🎤 무대가 시작되었습니다! 응원의 메시지를 남겨주세요!',
 			time: '방금 전',
 		},
