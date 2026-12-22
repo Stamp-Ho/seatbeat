@@ -5,7 +5,6 @@ export type UserRole =
   | "class_admin"
   | "user";
 
-export type MemberType = "STUDENT" | "TEACHER";
 export type ClassStatus = "ACTIVE" | "ARCHIVED";
 export type UserStatus = "ACTIVE" | "INACTIVE";
 export type SongStatus = "pending" | "singing" | "completed" | "canceled";
@@ -26,7 +25,6 @@ export interface UserRow {
   class_id: number | null; // super_admin은 null
   username: string;
   role: UserRole;
-  member_type: MemberType;
   mattermost_username: string | null;
   status: UserStatus;
   created_at: string;

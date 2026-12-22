@@ -2,14 +2,13 @@ import "server-only";
 
 import { cache } from "react";
 import { createClient } from "@/utils/supabase/server";
-import type { MemberType, UserRole, UserStatus } from "@/types/db";
+import type { UserRole, UserStatus } from "@/types/db";
 
 export interface UserProfile {
   id: number;
   class_id: number | null;
   username: string;
   role: UserRole;
-  member_type: MemberType;
   status: UserStatus;
   mattermost_username: string | null;
 }
