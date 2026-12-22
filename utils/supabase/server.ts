@@ -2,6 +2,7 @@ import "server-only";
 
 import { createServerClient } from "@supabase/ssr";
 import { cookies } from "next/headers";
+import { io } from "next/cache";
 
 function getSupabaseConfig() {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
@@ -18,6 +19,9 @@ function getSupabaseConfig() {
 
 export async function createClient() {
   const { url, publishableKey } = getSupabaseConfig();
+  // Auth reads the clock internally. cookies() alone may resolve during runtime
+  // prefetching, so explicitly defer SDK/session work until request time.
+  await io();
   const cookieStore = await cookies();
 
   return createServerClient(url, publishableKey, {
