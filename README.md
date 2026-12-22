@@ -1,5 +1,11 @@
 This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
 
+프로젝트 설정과 최초 관리자 생성은 [Supabase 초기 설정](docs/Supabase%20초기%20설정.md)을 참고하세요.
+
+운영 인계와 기능별 사용법은 [관리자 사용 가이드](docs/관리자%20사용%20가이드.md)에 정리되어 있습니다. 최고 관리자·교사·반장은 메인 헤더의 ‘사용 가이드’에서 같은 내용을 읽을 수 있습니다.
+
+가이드 수정 원본은 `app/guide/content.ts`입니다. 수정 후 Node.js 22.18 이상에서 `node scripts/export-guide.mjs`를 실행하면 Markdown 문서에도 반영됩니다.
+
 ## Getting Started
 
 First, run the development server:

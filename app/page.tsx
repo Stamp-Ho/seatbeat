@@ -7,11 +7,13 @@ import {
   ExternalLink,
   Megaphone,
   LogOut,
+  BookOpen,
 } from "lucide-react";
 import ChangePwButton from "@/components/ChangePwButton";
 import { requireAuth } from "@/utils/auth";
 import { formatClassLabel } from "@/types/db";
 import { MainLinks } from "./links";
+import { canViewGuide } from "@/utils/roles";
 
 export const instant = false;
 
@@ -65,16 +67,16 @@ export default async function MainPage() {
     throw new Error("사용자 소속 반을 찾을 수 없습니다.");
   }
   const classLabel = userClass ? formatClassLabel(userClass) : "전체 반 관리";
-  const isAdmin = profile.role === "super_admin" || profile.role === "teacher";
+  const isAdmin = ["super_admin", "teacher", "class_admin", "song_admin"].includes(profile.role);
 
   return (
     <main className="min-h-screen bg-slate-50 p-6 md:p-12">
       <div className="max-w-5xl mx-auto space-y-4 sm:space-y-8">
         {/* 상단 헤더 및 프로필 */}
-        <header className="grid grid-rows-2 sm:flex sm:flex-row sm:justify-between bg-white p-3 pb-1 sm:p-6 sm:pb-5 rounded-2xl shadow-sm border border-slate-100">
+        <header className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between bg-white p-3 sm:p-6 rounded-2xl shadow-sm border border-slate-100">
           <div className="flex flex-col">
             <h1 className="text-2xl font-bold text-slate-800">
-              {classLabel} 대시보드
+              {profile.role === "super_admin" ? `${classLabel} 대시보드` : `SSAFY ${classLabel} 대시보드`}
             </h1>
             <p className="text-sm text-slate-500 mt-2">
               반갑습니다,{" "}
@@ -89,7 +91,11 @@ export default async function MainPage() {
               )}
             </p>
           </div>
-          <div className="flex items-center gap-3 justify-end">
+          <div className="flex flex-wrap items-center gap-3 justify-end">
+            {canViewGuide(profile.role) && <Link href="/guide" prefetch={false}
+              className="inline-flex items-center gap-2 rounded-xl border border-indigo-100 bg-indigo-50 px-3 py-2.5 text-sm font-semibold text-indigo-700 hover:bg-indigo-100">
+              <BookOpen className="h-4 w-4" />사용 가이드
+            </Link>}
             {/* 어드민일 때만 표시되는 버튼 */}
             {isAdmin && (
               <Link
@@ -136,7 +142,7 @@ export default async function MainPage() {
                     <span className="text-xs font-semibold bg-white/20 px-2.5 py-1 rounded-full uppercase">
                       {badge}
                     </span>
-                    <h2 className="text-2xl font-bold mt-3">{title}</h2>
+                    <h2 className="text-2xl font-bold mt-3">{url === "/song" && userClass ? `${userClass.class_number}반의 노래방` : title}</h2>
                     <p className={`${desColor} text-sm mt-1`}>{description}</p>
                   </div>
                   <Icon className="w-10 h-10 text-white/90 group-hover:scale-110 transition-transform" />
