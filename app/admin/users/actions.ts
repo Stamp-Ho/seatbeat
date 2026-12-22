@@ -7,6 +7,7 @@ import { getVirtualEmail } from "@/utils/auth/virtual-email";
 import { createAdminClient } from "@/utils/supabase/admin";
 import { createClient } from "@/utils/supabase/server";
 import { canManageRole } from "@/utils/roles";
+import { normalizeMattermostUsername } from "@/utils/mattermost";
 
 type ManagedRole = "class_admin" | "user" | "song_admin" | "teacher";
 type ManagedStatus = "ACTIVE" | "INACTIVE";
@@ -124,7 +125,7 @@ export async function getAllUsers(requestedClassId?: number | null) {
   const supabase = await createClient();
   let query = supabase
     .from("users")
-    .select("id, class_id, username, role, status")
+    .select("id, class_id, username, role, status, mattermost_username")
     .order("username", { ascending: true });
   if (classId != null) query = query.eq("class_id", classId);
   const { data, error } = await query;
@@ -205,6 +206,19 @@ export async function resetUserPassword(userId: number) {
     throw new Error(`비밀번호 초기화 실패: ${error.message}`);
   }
 
+  return { success: true };
+}
+
+export async function updateMattermostUsername(userId: number, value: string) {
+  if (!Number.isSafeInteger(userId) || userId < 1 || typeof value !== "string") throw new Error("올바르지 않은 사용자 정보입니다.");
+  await requireManagedTarget(userId);
+  const username = normalizeMattermostUsername(value);
+  const supabase = await createClient();
+  const { data, error } = await supabase.from("users").update({ mattermost_username: username })
+    .eq("id", userId).select("id").maybeSingle();
+  if (error) throw new Error(`Mattermost 사용자명 저장 실패: ${error.message}`);
+  if (!data) throw new Error("사용자를 찾을 수 없거나 관리 권한이 없습니다.");
+  revalidatePath("/admin");
   return { success: true };
 }
 

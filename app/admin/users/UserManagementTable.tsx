@@ -2,7 +2,7 @@
 
 import { useEffect, useState, useTransition } from "react";
 import { Ban, CheckCircle2, KeyRound, Loader2, Pencil, RotateCcw, Search, UserPlus, Users, X } from "lucide-react";
-import { getAllUsers, resetUserPassword, updateUserStatus } from "./actions";
+import { getAllUsers, resetUserPassword, updateMattermostUsername, updateUserStatus } from "./actions";
 import BulkRegisterForm from "./BulkRegisterForm";
 import ConfirmModal from "@/components/ConfirmModal";
 import ManagementDialog from "@/components/ManagementDialog";
@@ -10,7 +10,7 @@ import RoleBadge from "@/components/RoleBadge";
 import { canManageRole, roleDisplayOrder, roleLabels } from "@/utils/roles";
 import type { ClassRow, UserRole } from "@/types/db";
 
-type Profile = { id: number; class_id: number | null; username: string; role: UserRole; status: "ACTIVE" | "INACTIVE" };
+type Profile = { id: number; class_id: number | null; username: string; role: UserRole; status: "ACTIVE" | "INACTIVE"; mattermost_username: string | null };
 type ManagedRole = Exclude<UserRole, "super_admin">;
 
 export default function UserManagementTable({ classes, actorRole, selectedClassId }: {
@@ -22,6 +22,8 @@ export default function UserManagementTable({ classes, actorRole, selectedClassI
   const [search, setSearch] = useState("");
   const [register, setRegister] = useState(false);
   const [editingUserId, setEditingUserId] = useState<number | null>(null);
+  const [editingMattermostId, setEditingMattermostId] = useState<number | null>(null);
+  const [mattermostDraft, setMattermostDraft] = useState("");
   const [busyUserId, setBusyUserId] = useState<number | null>(null);
   const [resetTarget, setResetTarget] = useState<Profile | null>(null);
   const [pending, startTransition] = useTransition();
@@ -54,7 +56,7 @@ export default function UserManagementTable({ classes, actorRole, selectedClassI
         || roleDisplayOrder[a.role] - roleDisplayOrder[b.role]
         || a.username.localeCompare(b.username, "ko");
     });
-  const columns = ["기수", "반", "이름", "Role", "상태", "관리"];
+  const columns = ["기수", "반", "이름", "Mattermost", "Role", "상태", "관리"];
   return <section className="flex h-[80dvh] min-h-[min(420px,calc(100dvh-2rem))] max-h-[calc(100dvh-2rem)] flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
     <header className="shrink-0 space-y-4 border-b border-slate-100 p-4 sm:p-5">
       <div className="flex items-center justify-between gap-3">
@@ -72,7 +74,7 @@ export default function UserManagementTable({ classes, actorRole, selectedClassI
       {error && <p role="alert" className="rounded-lg bg-rose-50 p-3 text-sm text-rose-700">{error}</p>}
     </header>
     <div className="min-h-0 flex-1 overflow-auto overscroll-contain">
-      <table className="w-full min-w-[700px] text-left text-sm">
+      <table className="w-full min-w-[900px] text-left text-sm">
         <thead className="sticky top-0 z-10 bg-slate-50 text-xs text-slate-500"><tr className="border-b border-slate-200">
           {columns.map((name) => <th key={name} className={`px-4 py-3 font-semibold ${name === '관리' ? 'text-right' : ''}`}>{name}</th>)}
         </tr></thead>
@@ -86,6 +88,26 @@ export default function UserManagementTable({ classes, actorRole, selectedClassI
                 <td className="px-4 py-4 text-slate-500">{userClass ? `${userClass.generation}기` : "—"}</td>
                 <td className="px-4 py-4 text-slate-500">{userClass ? `${userClass.class_number}반` : "—"}</td>
               <td className="px-4 py-4 font-semibold text-slate-900">{user.username}</td>
+              <td className="px-4 py-4">
+                {editingMattermostId === user.id ? <form onSubmit={(event) => {
+                  event.preventDefault();
+                  perform(async () => {
+                    await updateMattermostUsername(user.id, mattermostDraft);
+                    setEditingMattermostId(null);
+                  }, user.id);
+                }} className="flex items-center gap-1">
+                  <input autoFocus aria-label={`${user.username} Mattermost 사용자명`} value={mattermostDraft}
+                    onChange={(event) => setMattermostDraft(event.target.value)} maxLength={23} disabled={pending}
+                    placeholder="@username" className="w-36 rounded-lg border border-indigo-300 p-1.5 text-xs" />
+                  <button type="submit" disabled={pending} className="whitespace-nowrap rounded-lg bg-indigo-600 px-2 py-1.5 text-xs text-white disabled:opacity-40">저장</button>
+                  <button type="button" aria-label="Mattermost 수정 취소" disabled={pending} onClick={() => setEditingMattermostId(null)} className="p-1 text-slate-400"><X className="h-3.5 w-3.5" /></button>
+                </form> : <div className="flex items-center gap-2">
+                  <span className={`whitespace-nowrap text-xs ${user.mattermost_username ? "text-indigo-700" : "text-slate-400"}`}>{user.mattermost_username ? `@${user.mattermost_username.replace(/^@/, "")}` : "미등록"}</span>
+                  <button type="button" disabled={!editable} aria-label={`${user.username} Mattermost 사용자명 수정`}
+                    onClick={() => { setEditingMattermostId(user.id); setMattermostDraft(user.mattermost_username ?? ""); }}
+                    className="rounded p-1 text-slate-400 hover:bg-indigo-50 hover:text-indigo-600 disabled:opacity-30"><Pencil className="h-3 w-3" /></button>
+                </div>}
+              </td>
               <td className="px-4 py-4">
                 {editingUserId === user.id ? <select autoFocus aria-label={`${user.username} Role 변경`} value={user.role} disabled={pending}
                   onChange={(event) => {
