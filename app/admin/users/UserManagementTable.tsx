@@ -1,362 +1,130 @@
 "use client";
 
-import { useState, useTransition, useEffect } from "react";
-import {
-  updateUserStatus,
-  getAllUsers,
-  resetUserPassword
-} from "./actions";
-import {
-  ShieldCheck,
-  User,
-  Ban,
-  CheckCircle2,
-  Loader2,
-  Search,
-  UserCheck,
-  RotateCcw,
-  KeyRound,
-  X
-} from "lucide-react";
+import { useEffect, useState, useTransition } from "react";
+import { Ban, CheckCircle2, KeyRound, Loader2, Pencil, RotateCcw, Search, UserPlus, Users, X } from "lucide-react";
+import { getAllUsers, resetUserPassword, updateUserStatus } from "./actions";
 import BulkRegisterForm from "./BulkRegisterForm";
+import ConfirmModal from "@/components/ConfirmModal";
+import ManagementDialog from "@/components/ManagementDialog";
+import RoleBadge from "@/components/RoleBadge";
+import { canManageRole, roleDisplayOrder, roleLabels } from "@/utils/roles";
 import type { ClassRow, UserRole } from "@/types/db";
 
-interface Profile {
-  username: string;
-  role: UserRole;
-  status: "ACTIVE" | "INACTIVE";
-  id: number;
-  class_id: number | null;
-}
+type Profile = { id: number; class_id: number | null; username: string; role: UserRole; status: "ACTIVE" | "INACTIVE" };
+type ManagedRole = Exclude<UserRole, "super_admin">;
 
-export default function UserManagementTable({
-  classes,
-  actorRole,
-  actorClassId,
-}: {
+export default function UserManagementTable({ classes, actorRole, selectedClassId }: {
   classes: Pick<ClassRow, "id" | "generation" | "class_number" | "status">[];
-  actorRole: UserRole;
-  actorClassId: number | null;
+  actorRole: UserRole; actorClassId: number | null; selectedClassId: number | null;
 }) {
   const [users, setUsers] = useState<Profile[]>([]);
-  const [searchTerm, setSearchTerm] = useState("");
-  const [, startTransition] = useTransition();
-  const [loadingUserId, setLoadingUserId] = useState<number | null>(null);
-  const [isResetting, setIsResetting] = useState(false);
-  const [resetTargetUser, setResetTargetUser] = useState<Profile | null>(null);
-  const [loadError, setLoadError] = useState("");
-  const [isRegisteringBatch, setIsRegisteringBatch] = useState(false);
-
-  const filteredUsers = users.filter(
-    (user) => user.username.toLowerCase().includes(searchTerm.toLowerCase())
-  );
-
-  const fetchUsers = async () => {
-    setLoadError("");
-    try {
-      const users = await getAllUsers();
-      setUsers(users);
-    } catch (error) {
-      setLoadError(
-        error instanceof Error ? error.message : "사용자 목록 조회에 실패했습니다.",
-      );
-    }
-  };
+  const [error, setError] = useState("");
+  const [search, setSearch] = useState("");
+  const [register, setRegister] = useState(false);
+  const [editingUserId, setEditingUserId] = useState<number | null>(null);
+  const [busyUserId, setBusyUserId] = useState<number | null>(null);
+  const [resetTarget, setResetTarget] = useState<Profile | null>(null);
+  const [pending, startTransition] = useTransition();
   useEffect(() => {
     let active = true;
-    getAllUsers()
-      .then((users) => {
-        if (active) {
-          setUsers(users);
-        }
-      })
-      .catch((error: unknown) => {
-        if (active) {
-          setLoadError(
-            error instanceof Error
-              ? error.message
-              : "사용자 목록 조회에 실패했습니다.",
-          );
-        }
-      });
-
-    return () => {
-      active = false;
-    };
-  }, []);
-
-  const handleStatusChange = (
-    userId: number,
-    newRole: "class_admin" | "user" | "song_admin" | "teacher",
-    newStatus: "ACTIVE" | "INACTIVE"
-  ) => {
-    setLoadingUserId(userId);
-
+    getAllUsers(selectedClassId).then((data) => { if (active) setUsers(data); })
+      .catch((err: unknown) => { if (active) setError(err instanceof Error ? err.message : "조회 실패"); });
+    return () => { active = false; };
+  }, [selectedClassId]);
+  const perform = (work: () => Promise<unknown>, userId: number | null = null) => {
+    setError("");
+    setBusyUserId(userId);
     startTransition(async () => {
-      try {
-        await updateUserStatus(userId, newRole, newStatus);
-        setUsers((prev) =>
-          prev.map((u) =>
-            u.id === userId ? { ...u, role: newRole, status: newStatus } : u
-          )
-        );
-      } catch (error) {
-        alert(
-          `업데이트 실패: ${
-            error instanceof Error ? error.message : "알 수 없는 오류"
-          }`,
-        );
-      } finally {
-        setLoadingUserId(null);
-      }
+      try { await work(); setUsers(await getAllUsers(selectedClassId)); }
+      catch (err) { setError(err instanceof Error ? err.message : "처리 실패"); }
+      finally { setBusyUserId(null); }
     });
   };
-  const handleResetPasswordSubmit = async () => {
-    if (!resetTargetUser) {
-      setIsResetting(false);
-      setResetTargetUser(null);
-      return;
-    }
-    try {
-      await resetUserPassword(resetTargetUser.id);
-      alert(
-        `[${resetTargetUser?.username}] 님의 비밀번호가 성공적으로 변경되었습니다.`
-      );
-    } catch (error) {
-      alert(
-        `초기화 실패: ${
-          error instanceof Error ? error.message : "알 수 없는 오류"
-        }`,
-      );
-    } finally {
-      setIsResetting(false);
-      setResetTargetUser(null);
-    }
-  };
-  return (
-    <section className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden space-y-4 p-6 col-span-1 md:col-span-1">
-      {/* 상단 타이틀 & 검색 바 */}
-      <div className="flex flex-col justify-between gap-4 border-b border-slate-100 pb-4">
-        <div className="flex flex-row items-center justify-between gap-2 pr-4">
-          <div>
-            <h2 className="text-lg font-bold text-slate-800 flex items-center gap-2">
-              <UserCheck className="w-5 h-5 text-indigo-600" />
-              회원 목록 & 권한 관리 ({users.length}명)
-            </h2>
-            <p className="text-xs text-slate-500 mt-1">
-              등록된 회원들의 권한 및 계정 활성화 상태를 관리합니다.
-            </p>
-          </div>
-          <RotateCcw
-            className="w-8 h-8 text-slate-400 hover:text-slate-600 transition-colors cursor-pointer"
-            onClick={fetchUsers}
-          />
-        </div>
-
-        {/* 등록버튼 */}
-        <div className="flex flex-row items-center justify-between gap-2 pr-4">
-          <button
-            onClick={() => setIsRegisteringBatch(true)}
-            className={`px-3 py-1 text-[11px] font-medium rounded-lg border bg-indigo-600 border-indigo-600 text-white hover:bg-indigo-700 `}
-          >
-            회원 일괄 등록
-          </button>
-          <div className="relative w-full sm:w-64">
-            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
-            <input
-              type="text"
-              placeholder="이름으로 검색..."
-              value={searchTerm}
-              onChange={(e) => setSearchTerm(e.target.value)}
-              className="w-full pl-9 pr-4 py-2 text-xs border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500"
-            />
-          </div>
-        </div>
-
-        {isRegisteringBatch && (
-          <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
-            <div className="bg-white w-full max-w-sm rounded-2xl p-6 space-y-4 shadow-2xl relative">
-              <X
-                className="w-5 h-5 text-slate-400 hover:text-slate-600 absolute top-4 right-4 cursor-pointer"
-                onClick={() => setIsRegisteringBatch(false)}
-              />
-              <BulkRegisterForm
-                classes={classes}
-                actorRole={actorRole}
-                actorClassId={actorClassId}
-                onRegisterSuccess={fetchUsers}
-              />
-            </div>
-          </div>
-        )}
+  const selected = classes.find((c) => c.id === selectedClassId);
+  const assignable = (Object.keys(roleLabels) as UserRole[]).filter((role) => canManageRole(actorRole, role));
+  const classById = new Map(classes.map((row) => [row.id, row]));
+  const visibleUsers = users.filter((user) => user.username.toLowerCase().includes(search.toLowerCase()))
+    .sort((a, b) => {
+      const adminPriority = Number(b.role === "super_admin") - Number(a.role === "super_admin");
+      if (adminPriority !== 0) return adminPriority;
+      const left = a.class_id === null ? undefined : classById.get(a.class_id);
+      const right = b.class_id === null ? undefined : classById.get(b.class_id);
+      return (left?.generation ?? Number.MAX_SAFE_INTEGER) - (right?.generation ?? Number.MAX_SAFE_INTEGER)
+        || (left?.class_number ?? Number.MAX_SAFE_INTEGER) - (right?.class_number ?? Number.MAX_SAFE_INTEGER)
+        || roleDisplayOrder[a.role] - roleDisplayOrder[b.role]
+        || a.username.localeCompare(b.username, "ko");
+    });
+  const columns = ["기수", "반", "이름", "Role", "상태", "관리"];
+  return <section className="flex h-[80dvh] min-h-[min(420px,calc(100dvh-2rem))] max-h-[calc(100dvh-2rem)] flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+    <header className="shrink-0 space-y-4 border-b border-slate-100 p-4 sm:p-5">
+      <div className="flex items-center justify-between gap-3">
+        <h2 className="flex items-center gap-2 text-base font-bold text-slate-800 sm:text-lg"><Users className="h-5 w-5 text-indigo-600" />회원 목록 / 권한 관리 <span className="text-sm font-medium text-slate-400">{users.length}명</span></h2>
+        <button type="button" aria-label="회원 목록 새로고침" disabled={pending} onClick={() => perform(async () => {})}
+          className="rounded-lg p-2 text-slate-400 hover:bg-slate-100 hover:text-slate-700 disabled:opacity-40"><RotateCcw className={`h-4 w-4 ${pending && busyUserId === null ? "animate-spin" : ""}`} /></button>
       </div>
-
-      {/* 회원 테이블 */}
-      {loadError && (
-        <p role="alert" className="text-sm text-rose-600">{loadError}</p>
-      )}
-      <div className="overflow-x-hidden overflow-y-scroll  h-[400px]">
-        <table className="w-full text-left border-collapse">
-          <thead>
-            <tr className="bg-slate-50 border-b border-slate-100 text-[11px] font-semibold text-slate-500 uppercase tracking-wider">
-              <th className="py-3 px-4">이름</th>
-              <th className="py-3 px-4">Role</th>
-              <th className="py-3 px-4">상태</th>
-              <th className="py-3 px-4 text-right">설정 제어</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-slate-100 text-xs text-slate-700">
-            {filteredUsers.length > 0 ? (
-              filteredUsers.map((user) => {
-                const isLoading = loadingUserId === user.id;
-
-                return (
-                  <tr
-                    key={user.username}
-                    className="hover:bg-slate-50/80 transition-colors"
-                  >
-                    {/* 이름 */}
-                    <td className="py-3 px-1 font-semibold text-sm text-slate-900 items-center min-w-[50px]">
-                      {user.username}
-                    </td>
-                    {/* 권한 뱃지 */}
-                    <td className="py-3 px-1">
-                      {user.role === "super_admin" ? (
-                        <span className="inline-flex items-center gap-1 bg-indigo-50 text-indigo-700 border border-indigo-200/60 py-0.5 px-1 rounded-full text-[11px] font-semibold">
-                          <ShieldCheck className="w-3 h-3 text-indigo-600" />{" "}
-                          Admin
-                        </span>
-                      ) : user.role === "class_admin" ? (
-                        <span className="inline-flex items-center gap-1 bg-amber-50 text-amber-700 border border-amber-200/60 py-0.5 px-1 rounded-full text-[11px] font-semibold">
-                          <ShieldCheck className="w-3 h-3 text-amber-600" />C
-                          Admin
-                        </span>
-                      ) : user.role === "teacher" ? (
-                        <span className="inline-flex items-center gap-1 bg-green-50 text-green-700 border border-green-200/60 py-0.5 px-1 rounded-full text-[11px] font-semibold">
-                          <User className="w-3 h-3 text-green-600" /> Teacher
-                        </span>
-                      ) : user.role === "song_admin" ? (
-                        <span className="inline-flex items-center gap-1 bg-purple-50 text-purple-700 border border-purple-200/60 py-0.5 px-1 rounded-full text-[11px] font-semibold">
-                          <ShieldCheck className="w-3 h-3 text-purple-600" /> Song
-                        </span>
-                      ) : (
-                        <span className="inline-flex items-center gap-1 bg-slate-100 text-slate-600 px-2.5 py-0.5 rounded-full text-[11px] font-medium">
-                          <User className="w-3 h-3 text-slate-400" /> User
-                        </span>
-                      )}
-                    </td>
-
-                    {/* 상태 뱃지 */}
-                    <td className="py-3">
-                      {user.status === "ACTIVE" ? (
-                        <span className="inline-flex items-center gap-1 bg-emerald-50 text-emerald-600 px-2 py-0.5 rounded-md text-[11px] font-medium">
-                          <CheckCircle2 className="w-3 h-3" /> 정상
-                        </span>
-                      ) : (
-                        <span className="inline-flex items-center gap-1 bg-rose-50 text-rose-600 px-2 py-0.5 rounded-md text-[11px] font-medium">
-                          <Ban className="w-3 h-3" /> 차단됨
-                        </span>
-                      )}
-                    </td>
-
-                    {/* 조작 버튼 영역 */}
-                    <td className="py-3 px-2 text-right">
-                      {isLoading ? (
-                        <div className="flex justify-end">
-                          <Loader2 className="w-4 h-4 text-indigo-600 animate-spin" />
-                        </div>
-                      ) : (
-                        <div className="flex items-center justify-end gap-2">
-                          {/* 💡 비밀번호 초기화 버튼 */}
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setResetTargetUser(user);
-                              setIsResetting(true);
-                            }}
-                            className="p-1.5 text-slate-500 hover:text-indigo-600 hover:bg-slate-100 rounded-lg transition-colors border border-slate-200"
-                            title="비밀번호 초기화"
-                          >
-                            <KeyRound className="w-3.5 h-3.5" />
-                          </button>
-                          <button
-                            onClick={() =>
-                              user.role !== "super_admin" && handleStatusChange(
-                                user.id, user.role,
-                                user.status === "ACTIVE"
-                                  ? "INACTIVE"
-                                  : "ACTIVE"
-                              )
-                            }
-                            className={`px-2.5 py-1 text-[11px] font-medium rounded-lg border transition-colors ${
-                              user.status === "ACTIVE"
-                                ? "bg-white border-rose-200 text-rose-600 hover:bg-rose-50"
-                                : "bg-emerald-600 border-emerald-600 text-white hover:bg-emerald-700"
-                            } disabled:cursor-not-allowed disabled:opacity-30`}
-                            disabled={user.role === "super_admin"}
-                          >
-                            {user.status === "ACTIVE"
-                              ? "차단"
-                              : "차단 해제"}
-                          </button>
-                        </div>
-                      )}
-                    </td>
-                  </tr>
-                );
-              }
-              
-            )
-          ) : (
-              <tr>
-                <td
-                  colSpan={5}
-                  className="py-8 text-center text-slate-400 text-xs"
-                >
-                  검색 결과 또는 등록된 유저가 없습니다.
-                </td>
-              </tr>
-            )}
-          </tbody>
-        </table>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="relative min-w-0 flex-1 sm:max-w-xs"><Search className="absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
+          <input aria-label="회원 이름 검색" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="이름으로 검색..."
+            className="w-full rounded-xl border border-slate-200 py-2 pl-9 pr-3 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500" /></div>
+        <button type="button" disabled={pending || selected?.status !== "ACTIVE"} onClick={() => setRegister(true)}
+          className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-2 text-xs font-semibold text-white hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-40"><UserPlus className="h-4 w-4" />회원 일괄 등록</button>
       </div>
-
-      {isResetting && resetTargetUser && (
-        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-white w-full max-w-sm rounded-2xl p-6 space-y-4 shadow-2xl relative">
-            <div className="flex items-center justify-between ">
-              <h3 className="text-sm font-bold text-slate-800 flex items-center gap-2">
-                <KeyRound className="w-4 h-4 text-indigo-600" />
-                {resetTargetUser.username}님의 비밀번호를 초기화 하겠습니까?
-              </h3>
-              <button
-                type="button"
-                onClick={() => setResetTargetUser(null)}
-                className="text-slate-400 hover:text-slate-600 p-1 rounded-lg"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <div className="flex justify-end gap-2 pt-2 mr-1">
-              <button
-                type="button"
-                onClick={() => setResetTargetUser(null)}
-                className="cursor-pointer px-4.5 py-2.25 text-md font-semibold text-slate-500 hover:bg-slate-100 rounded-xl"
-              >
-                취소
-              </button>
-              <button
-                type="button"
-                onClick={handleResetPasswordSubmit}
-                className="cursor-pointer px-4.5 py-2.25 text-md font-bold bg-indigo-600 text-white rounded-xl hover:bg-indigo-700 flex items-center gap-1 shadow-md shadow-indigo-100"
-              >
-                초기화
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-    </section>
-  );
+      {error && <p role="alert" className="rounded-lg bg-rose-50 p-3 text-sm text-rose-700">{error}</p>}
+    </header>
+    <div className="min-h-0 flex-1 overflow-auto overscroll-contain">
+      <table className="w-full min-w-[700px] text-left text-sm">
+        <thead className="sticky top-0 z-10 bg-slate-50 text-xs text-slate-500"><tr className="border-b border-slate-200">
+          {columns.map((name) => <th key={name} className={`px-4 py-3 font-semibold ${name === '관리' ? 'text-right' : ''}`}>{name}</th>)}
+        </tr></thead>
+        <tbody className="divide-y divide-slate-100">
+          {visibleUsers.map((user) => {
+            const userClass = classes.find((c) => c.id === user.class_id);
+            const editable = !pending && canManageRole(actorRole, user.role) && userClass?.status === "ACTIVE";
+            const updateStatus = () => perform(() => updateUserStatus(user.id, user.role as ManagedRole,
+              user.status === "ACTIVE" ? "INACTIVE" : "ACTIVE"), user.id);
+            return <tr key={user.id} className="hover:bg-slate-50/70">
+                <td className="px-4 py-4 text-slate-500">{userClass ? `${userClass.generation}기` : "—"}</td>
+                <td className="px-4 py-4 text-slate-500">{userClass ? `${userClass.class_number}반` : "—"}</td>
+              <td className="px-4 py-4 font-semibold text-slate-900">{user.username}</td>
+              <td className="px-4 py-4">
+                {editingUserId === user.id ? <select autoFocus aria-label={`${user.username} Role 변경`} value={user.role} disabled={pending}
+                  onChange={(event) => {
+                    const role = event.target.value as ManagedRole;
+                    perform(async () => { await updateUserStatus(user.id, role, user.status); setEditingUserId(null); }, user.id);
+                  }} className="max-w-36 rounded-lg border border-indigo-300 bg-white p-1.5 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500">
+                  {assignable.map((role) => <option key={role} value={role}>{roleLabels[role]}</option>)}
+                </select> : <RoleBadge role={user.role} />}
+              </td>
+              <td className="px-4 py-4"><span className={`inline-flex items-center gap-1 whitespace-nowrap rounded-md px-2 py-1 text-xs font-medium ${user.status === "ACTIVE" ? "bg-emerald-50 text-emerald-600" : "bg-rose-50 text-rose-600"}`}>
+                {user.status === "ACTIVE" ? <CheckCircle2 className="h-3 w-3" /> : <Ban className="h-3 w-3" />}{user.status === "ACTIVE" ? "정상" : "중퇴"}
+              </span></td>
+              <td className="px-4 py-4"><div className="flex items-center justify-end gap-2">
+                {pending && busyUserId === user.id ? <Loader2 className="h-4 w-4 animate-spin text-indigo-600" /> : <>
+                  <button type="button" disabled={!editable} onClick={() => setEditingUserId(editingUserId === user.id ? null : user.id)}
+                    className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-xs font-medium text-slate-600 hover:border-indigo-200 hover:text-indigo-600 disabled:cursor-not-allowed disabled:opacity-30">
+                    {editingUserId === user.id ? <X className="h-3 w-3" /> : <Pencil className="h-3 w-3" />}{editingUserId === user.id ? "취소" : "변경"}
+                  </button>
+                  <button type="button" aria-label={`${user.username} 비밀번호 초기화`} title="비밀번호 초기화" disabled={!editable}
+                    onClick={() => setResetTarget(user)} className="rounded-lg border border-slate-200 p-1.5 text-slate-500 hover:bg-slate-100 hover:text-indigo-600 disabled:cursor-not-allowed disabled:opacity-30"><KeyRound className="h-3.5 w-3.5" /></button>
+                  <button type="button" disabled={!editable} onClick={updateStatus}
+                    className={`whitespace-nowrap rounded-lg border px-2.5 py-1.5 text-xs font-medium disabled:cursor-not-allowed disabled:opacity-30 ${user.status === "ACTIVE" ? "border-rose-200 bg-white text-rose-600 hover:bg-rose-50" : "border-emerald-600 bg-emerald-600 text-white hover:bg-emerald-700"}`}>
+                    {user.status === "ACTIVE" ? "중퇴" : "중퇴 해제"}
+                  </button>
+                </>}
+              </div></td>
+            </tr>;
+          })}
+          {!visibleUsers.length && <tr><td colSpan={columns.length} className="py-16 text-center text-sm text-slate-400">검색 결과 또는 등록된 회원이 없습니다.</td></tr>}
+        </tbody>
+      </table>
+    </div>
+    {register && selected && <ManagementDialog title="회원 일괄 등록" onClose={() => setRegister(false)}>
+      <BulkRegisterForm classes={[selected]} actorRole={actorRole} actorClassId={selected.id} onRegisterSuccess={() => perform(async () => {})} />
+    </ManagementDialog>}
+    {resetTarget && <ConfirmModal message={`${resetTarget.username}님의 비밀번호를 초기화할까요?`}
+      onCancel={() => setResetTarget(null)} onConfirm={() => {
+        const target = resetTarget; setResetTarget(null);
+        perform(() => resetUserPassword(target.id), target.id);
+      }} />}
+  </section>;
 }

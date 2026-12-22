@@ -1,105 +1,73 @@
-import Link from 'next/link';
-import { ArrowLeft } from 'lucide-react';
-import NoticeRegisterForm from './NoticeRegisterForm';
-import UserManagementTable from './users/UserManagementTable';
-import { createClient } from '@/utils/supabase/server';
-import DeleteLinkButton from '@/components/DeleteLinkButton';
-import type { UserProfile } from '@/utils/auth';
+import Link from "next/link";
+import NoticeRegisterForm from "./NoticeRegisterForm";
+import UserManagementTable from "./users/UserManagementTable";
+import { createClient } from "@/utils/supabase/server";
+import DeleteLinkButton from "@/components/DeleteLinkButton";
+import type { UserProfile } from "@/utils/auth";
+import { formatClassLabel } from "@/types/db";
+import ClassManagementButton from "./classes/ClassManagementButton";
 
-export default async function AdminView({ profile }: { profile: UserProfile }) {
-	const supabase = await createClient();
-	const [linksResult, classesResult] = await Promise.all([
-		supabase
-			.from('dashboard_links')
-			.select('id, class_id, title, url, description, display_order')
-			.order('display_order', { ascending: true }),
-		supabase
-			.from('classes')
-			.select('id, generation, class_number, status')
-			.order('generation', { ascending: false })
-			.order('class_number', { ascending: true }),
-	]);
-
-	if (linksResult.error) {
-		throw new Error(`링크 목록 조회 실패: ${linksResult.error.message}`);
-	}
-	if (classesResult.error) {
-		throw new Error(`반 목록 조회 실패: ${classesResult.error.message}`);
-	}
-
-	const links = linksResult.data.filter(
-		(link) =>
-			profile.role === 'super_admin' || link.class_id === profile.class_id,
-	);
-	const classes = classesResult.data.filter(
-		(classRow) => classRow.status === 'ACTIVE',
-	);
-
-	return (
-		<main className="min-h-screen bg-slate-50 p-6 md:p-12">
-			<div className="max-w-4xl mx-auto space-y-8">
-				{/* 상단 네비게이션 */}
-				<div className="flex items-center justify-between gap-4">
-					<Link
-						href="/"
-						className="flex items-center gap-2 text-sm text-slate-600 hover:text-slate-900 transition-colors"
-					>
-						<ArrowLeft className="w-4 h-4" /> 메인으로 돌아가기
-					</Link>
-					<div className="flex items-center gap-4">
-						{profile.role === 'super_admin' && (
-							<Link
-								href="/admin/classes"
-								className="text-sm font-semibold text-emerald-700 hover:text-emerald-900"
-							>
-								반 관리
-							</Link>
-						)}
-						<h1 className="text-xl font-bold text-slate-900">어드민 관리 센터</h1>
-					</div>
-				</div>
-
-				<div className="grid grid-cols-1 md:grid-cols-2 gap-8">
-					<UserManagementTable
-						classes={classes}
-						actorRole={profile.role}
-						actorClassId={profile.class_id}
-					/>
-					<NoticeRegisterForm />
-				</div>
-
-				<h2 className="text-lg font-bold text-slate-800 flex items-center gap-2">
-					링크 목록
-				</h2>
-
-				<div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-					{links && links.length > 0 ? (
-						links.map((item) => (
-							<a
-								key={item.id}
-								href={item.url}
-								target="_blank"
-								rel="noopener noreferrer"
-								className="bg-white p-5 rounded-2xl border border-slate-200 hover:border-indigo-400 hover:shadow-md transition-all flex flex-col justify-between"
-							>
-								<div className="flex items-center justify-between">
-									<h3 className="font-semibold text-slate-800">{item.title}</h3>
-								</div>
-								<div className="flex flex-row justify-between items-start">
-									<p className="text-xs text-slate-500 mt-2">
-										{item.description}
-									</p>
-									<DeleteLinkButton linkId={item.id} />
-								</div>
-							</a>
-						))
-					) : (
-						<div className="col-span-full bg-white p-8 rounded-2xl border border-dashed border-slate-200 text-center text-slate-400 text-sm">
-							등록된 링크가 없습니다.
-						</div>
-					)}
-				</div>
-			</div>
-		</main>
-	);
+export default async function AdminView({ profile, requestedClassId, showClassManager = false }: {
+  profile: UserProfile; requestedClassId?: string | string[]; showClassManager?: boolean;
+}) {
+  const supabase = await createClient();
+  const { data: classes, error } = await supabase.from("classes")
+    .select("id, generation, class_number, code, description, status").order("status")
+    .order("generation", { ascending: false }).order("class_number");
+  if (error) throw new Error(`반 조회 실패: ${error.message}`);
+  const isSuper = profile.role === "super_admin";
+  const classId = isSuper
+    ? requestedClassId === undefined || requestedClassId === "all" ? null : Number(requestedClassId)
+    : profile.class_id;
+  const selectedClass = classes.find((row) => row.id === classId);
+  if ((classId !== null && (!Number.isSafeInteger(classId) || !selectedClass)) ||
+    (!isSuper && requestedClassId !== undefined && Number(requestedClassId) !== profile.class_id)) {
+    return <p className="p-8 text-red-600">선택한 반에 접근할 수 없습니다.</p>;
+  }
+  let query = supabase.from("dashboard_links").select("id,class_id,title,url,description,display_order").order("display_order");
+  if (classId !== null) query = query.or(`class_id.is.null,class_id.eq.${classId}`);
+  const { data: links, error: linksError } = await query;
+  if (linksError) throw new Error(`링크 조회 실패: ${linksError.message}`);
+  const label = (id: number | null) => {
+    const row = classes.find((c) => c.id === id);
+    return row ? formatClassLabel(row) : id === null ? "전체 공통" : "소속 반 없음";
+  };
+  const canWrite = selectedClass?.status === "ACTIVE";
+  const canManageLinks = ["super_admin", "teacher"].includes(profile.role);
+  return <main className="min-h-screen bg-slate-50 p-6 md:p-12">
+    <div className="mx-auto max-w-6xl space-y-6">
+      <header className="flex flex-wrap items-center justify-between gap-4">
+        <Link href="/" className="text-sm text-slate-600">← 메인으로 돌아가기</Link>
+        <h1 className="text-xl font-bold">어드민 관리 센터</h1>
+        {isSuper && <ClassManagementButton classes={classes} initiallyOpen={showClassManager} />}
+      </header>
+      <nav aria-label="관리 대상 기수와 반" className="flex flex-wrap gap-2 rounded-2xl bg-white p-4 border border-slate-200">
+        {isSuper ? [{ id: null, text: "전체" }, ...classes.map((row) => ({
+          id: row.id, text: `${formatClassLabel(row)}${row.status === "ARCHIVED" ? " · 아카이브" : ""}`,
+        }))].map((tab) => <Link key={tab.id ?? "all"} href={`/admin?classId=${tab.id ?? "all"}`}
+          prefetch={false} aria-current={classId === tab.id ? "page" : undefined}
+          className={`rounded-xl px-4 py-2 text-sm ${classId === tab.id ? "bg-indigo-600 text-white" : "bg-slate-100 text-slate-700"}`}>
+          {tab.text}
+        </Link>) : <span className="rounded-xl bg-indigo-600 px-4 py-2 text-white">{label(classId)}</span>}
+      </nav>
+      {classId === null && <p className="text-sm text-slate-600">전체 조회 중입니다. 링크/공지는 모든 반에 공통으로 추가됩니다. 회원 등록은 반을 선택한 뒤 이용하세요.</p>}
+      {selectedClass?.status === "ARCHIVED" && <p className="text-sm text-slate-600">아카이브된 반은 조회만 가능합니다.</p>}
+      <div className={canManageLinks ? "grid items-start gap-6 xl:grid-cols-[minmax(0,2fr)_minmax(280px,1fr)]" : "space-y-6"}>
+        <div className="min-w-0"><UserManagementTable key={classId ?? "all"} classes={classes}
+          actorRole={profile.role} actorClassId={profile.class_id} selectedClassId={classId} /></div>
+        {canManageLinks && <div className="min-w-0"><NoticeRegisterForm key={classId ?? "all"}
+          classId={classId} classLabel={classId === null ? "전체 반 공통" : label(classId)} disabled={classId !== null && !canWrite} /></div>}
+      </div>
+      <h2 className="text-lg font-bold">링크/공지 목록</h2>
+      <div className="grid gap-4 md:grid-cols-3">
+        {links.map((item) => <article key={item.id} className="rounded-2xl border border-slate-200 bg-white p-5 space-y-3">
+          <p className="text-xs font-semibold text-indigo-600">{label(item.class_id)}</p>
+          <a href={item.url} target="_blank" rel="noopener noreferrer" className="font-semibold">{item.title}</a>
+          <p className="text-sm text-slate-500">{item.description}</p>
+          {canManageLinks && (item.class_id === null ? isSuper : classes.find((c) => c.id === item.class_id)?.status === "ACTIVE") && <DeleteLinkButton linkId={item.id} />}
+        </article>)}
+        {!links.length && <p className="text-sm text-slate-500">등록된 링크가 없습니다.</p>}
+      </div>
+    </div>
+  </main>;
 }

@@ -13,8 +13,8 @@ type ClassRow = {
 };
 
 export default function ClassManagement({ classes }: { classes: ClassRow[] }) {
-  const [generation, setGeneration] = useState("");
-  const [classNumber, setClassNumber] = useState("");
+  const [generation, setGeneration] = useState<number | string>(17);
+  const [classNumber, setClassNumber] = useState<number | string>(1);
   const [code, setCode] = useState("");
   const [description, setDescription] = useState("");
   const [errorMessage, setErrorMessage] = useState("");
@@ -44,7 +44,11 @@ export default function ClassManagement({ classes }: { classes: ClassRow[] }) {
   };
 
   const handleArchive = (classRow: ClassRow) => {
-    if (!window.confirm(`${classRow.generation}기 ${classRow.class_number}반을 아카이빙할까요?`)) {
+    if (
+      !window.confirm(
+        `${classRow.generation}기 ${classRow.class_number}반을 아카이빙할까요?`,
+      )
+    ) {
       return;
     }
 
@@ -54,7 +58,9 @@ export default function ClassManagement({ classes }: { classes: ClassRow[] }) {
         await archiveClass(classRow.id);
       } catch (error) {
         setErrorMessage(
-          error instanceof Error ? error.message : "반 아카이빙에 실패했습니다.",
+          error instanceof Error
+            ? error.message
+            : "반 아카이빙에 실패했습니다.",
         );
       }
     });
@@ -70,7 +76,8 @@ export default function ClassManagement({ classes }: { classes: ClassRow[] }) {
           기수
           <input
             required
-            min="1"
+            min="17"
+            max="20"
             step="1"
             type="number"
             value={generation}
@@ -83,6 +90,7 @@ export default function ClassManagement({ classes }: { classes: ClassRow[] }) {
           <input
             required
             min="1"
+            max="25"
             step="1"
             type="number"
             value={classNumber}
@@ -118,7 +126,10 @@ export default function ClassManagement({ classes }: { classes: ClassRow[] }) {
       </form>
 
       {errorMessage && (
-        <p role="alert" className="rounded-xl bg-rose-50 p-4 text-sm text-rose-700">
+        <p
+          role="alert"
+          className="rounded-xl bg-rose-50 p-4 text-sm text-rose-700"
+        >
           {errorMessage}
         </p>
       )}
@@ -144,7 +155,9 @@ export default function ClassManagement({ classes }: { classes: ClassRow[] }) {
                     </span>
                   )}
                 </td>
-                <td className="px-5 py-4 text-slate-600">{classRow.code || "—"}</td>
+                <td className="px-5 py-4 text-slate-600">
+                  {classRow.code || "—"}
+                </td>
                 <td className="px-5 py-4">
                   <span
                     className={
@@ -172,7 +185,10 @@ export default function ClassManagement({ classes }: { classes: ClassRow[] }) {
             ))}
             {classes.length === 0 && (
               <tr>
-                <td colSpan={4} className="px-5 py-10 text-center text-slate-400">
+                <td
+                  colSpan={4}
+                  className="px-5 py-10 text-center text-slate-400"
+                >
                   등록된 반이 없습니다.
                 </td>
               </tr>

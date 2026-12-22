@@ -4,7 +4,9 @@ import { useState, useTransition } from "react";
 import { BookmarkPlus, Loader2, CheckCircle2 } from "lucide-react";
 import { createDashboardLink } from "./links/actions";
 
-export default function NoticeRegisterForm() {
+export default function NoticeRegisterForm({ classId, classLabel, disabled = false }: {
+  classId: number | null; classLabel: string; disabled?: boolean;
+}) {
   const [isPending, startTransition] = useTransition();
 
   const [linkTitle, setLinkTitle] = useState("");
@@ -25,13 +27,14 @@ export default function NoticeRegisterForm() {
           url: linkUrl,
           description: linkDesc,
           isFront: isFront,
+          classId,
         });
-        setLinkMessage("새로운 링크가 추가되었습니다.");
+        setLinkMessage(`${classLabel}에 새로운 링크가 추가되었습니다.`);
         setLinkTitle("");
         setLinkUrl("");
         setLinkDesc("");
-      } catch (err: any) {
-        setLinkMessage(`오류 발생: ${err.message}`);
+      } catch (err: unknown) {
+        setLinkMessage(`오류 발생: ${err instanceof Error ? err.message : "등록 실패"}`);
       }
     });
   };
@@ -42,7 +45,12 @@ export default function NoticeRegisterForm() {
         <h2 className="font-bold text-slate-800">대시보드 링크/공지 추가</h2>
       </div>
 
-      <form onSubmit={handleLinkSubmit} className="space-y-3">
+      <div className="rounded-xl border border-indigo-100 bg-indigo-50 p-3">
+        <p className="text-sm font-semibold text-indigo-800">{classLabel}</p>
+        <p className="mt-1 text-xs text-indigo-600">{disabled ? "아카이브된 반은 조회만 가능합니다." : classId === null ? "모든 반의 대시보드에 공통으로 표시됩니다." : "선택된 반에만 추가됩니다."}</p>
+      </div>
+      <form onSubmit={handleLinkSubmit}>
+        <fieldset disabled={disabled || isPending} className="space-y-3 disabled:opacity-50">
         <div>
           <label className="block text-xs font-semibold text-slate-600 mb-1">
             제목
@@ -127,6 +135,7 @@ export default function NoticeRegisterForm() {
             {linkMessage}
           </div>
         )}
+        </fieldset>
       </form>
     </section>
   );

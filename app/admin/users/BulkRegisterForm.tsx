@@ -58,7 +58,7 @@ export default function BulkRegisterForm({
       </div>
 
       <form onSubmit={handleUserSubmit} className="space-y-4">
-        {actorRole === "super_admin" && (
+        {actorRole === "super_admin" && classes.length > 1 && (
           <div>
             <label className="block text-xs font-semibold text-slate-600 mb-1">
               소속 반

@@ -2,6 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { requireAuth } from "@/utils/auth";
+import { requireClassAccess } from "@/utils/auth/guards";
 import { createClient } from "@/utils/supabase/server";
 
 async function requireLinkManager() {
@@ -21,6 +22,7 @@ export async function createDashboardLink(formData: {
   url: string;
   description: string;
   isFront: boolean;
+  classId?: number | null;
 }) {
   const profile = await requireLinkManager();
   const title = formData.title.trim();
@@ -48,13 +50,16 @@ export async function createDashboardLink(formData: {
     .select("display_order")
     .order("display_order", { ascending: true });
 
-  const classId = profile.role === "super_admin" ? null : profile.class_id;
-  if (profile.role === "super_admin") {
-    existingLinksQuery = existingLinksQuery.is("class_id", null);
-  } else if (classId !== null) {
+  const classId = profile.role === "super_admin" ? formData.classId ?? null : profile.class_id;
+  if (classId === null && profile.role !== "super_admin") throw new Error("담당 반이 지정되지 않았습니다.");
+  if (profile.role !== "super_admin" && formData.classId != null && formData.classId !== classId) {
+    throw new Error("담당 반에만 등록할 수 있습니다.");
+  }
+  if (classId !== null) {
+    await requireClassAccess(classId, { write: true });
     existingLinksQuery = existingLinksQuery.eq("class_id", classId);
   } else {
-    throw new Error("담당 반이 지정되지 않았습니다.");
+    existingLinksQuery = existingLinksQuery.is("class_id", null);
   }
 
   const { data: existingLinks, error: existingError } =
@@ -78,6 +83,9 @@ export async function createDashboardLink(formData: {
     display_order: newDisplayOrder,
   });
   if (error) {
+    if (error.code === "42501" && classId === null) {
+      throw new Error("공통 링크 등록이 DB 정책에 의해 거부되었습니다. Supabase에서 7_allow_common_dashboard_links.sql 적용 여부를 확인해 주세요.");
+    }
     throw new Error(`링크 등록 실패: ${error.message}`);
   }
 
@@ -93,6 +101,16 @@ export async function deleteDashboardLink(linkId: number) {
   }
 
   const supabase = await createClient();
+  const { data: target, error: targetError } = await supabase
+    .from("dashboard_links")
+    .select("class_id")
+    .eq("id", linkId)
+    .maybeSingle();
+  if (targetError) throw new Error(`링크 조회 실패: ${targetError.message}`);
+  if (!target) throw new Error("링크를 찾을 수 없거나 삭제 권한이 없습니다.");
+  if (target.class_id !== null) {
+    await requireClassAccess(target.class_id, { write: true });
+  }
   let query = supabase.from("dashboard_links").delete().eq("id", linkId);
   if (profile.role === "teacher") {
     if (profile.class_id === null) {

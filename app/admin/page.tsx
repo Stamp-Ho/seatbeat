@@ -4,16 +4,19 @@ import { requireAuth } from "@/utils/auth";
 
 export const instant = false;
 
-export default async function AdminPage() {
+export default async function AdminPage({ searchParams }: {
+  searchParams: Promise<{ classId?: string | string[]; manageClasses?: string }>;
+}) {
   const { status, profile } = await requireAuth();
 
   if (
     status !== "AUTHORIZED" ||
     !profile ||
-    !["super_admin", "teacher"].includes(profile.role)
+    !["super_admin", "teacher", "class_admin", "song_admin"].includes(profile.role)
   ) {
     redirect("/?unauthorized=true");
   }
 
-  return <AdminView profile={profile} />;
+  const query = await searchParams;
+  return <AdminView profile={profile} requestedClassId={query.classId} showClassManager={query.manageClasses === "1"} />;
 }
