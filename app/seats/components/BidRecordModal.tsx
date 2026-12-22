@@ -137,17 +137,13 @@ export default function BidRecordModal({
   const [showRanking, setShowRanking] = useState(false);
   const [seatCodeFilter, setSeatCodeFilter] = useState<string | null>(null);
   const [userNameFilter, setUserNameFilter] = useState<string | null>(null);
-  const [filteredRecords, setFilteredRecords] = useState<BidHistoryRecord[]>(
-    []
-  );
 
   const [rankingData, setRankingData] = useState<RankingData[]>([]);
-  const [sortedRankingData, setSortedRankingData] = useState<RankingData[]>([]);
   const [rankBy, setRankBy] = useState<RankByType>("bid_count");
 
   const supabase = useMemo(() => createClient(), []);
 
-  useEffect(() => {
+  const sortedRankingData = useMemo(() => {
     if (rankingData.length > 0) {
       const sortedData = [...rankingData].sort((a, b) => {
         switch (rankBy) {
@@ -177,8 +173,9 @@ export default function BidRecordModal({
             );
         }
       });
-      setSortedRankingData(sortedData);
+      return sortedData;
     }
+    return [];
   }, [rankingData, rankBy]);
 
   useEffect(() => {
@@ -227,16 +224,12 @@ export default function BidRecordModal({
         "postgres_changes",
         {
           event: "INSERT",
-          schema: "public",
+          schema: "global",
           table: "seat_bid_histories",
           filter: `round_id=eq.${roundId}`
         },
-        (payload) => {
-          const newRecord = payload.new as RawBidHistory;
-          if (!isActive) return;
-
-          setRecords((prev) => [toBidHistoryRecord(newRecord), ...prev]);
-          setRankingData((prev) => applyRecordToRanking(prev, newRecord));
+        () => {
+          if (isActive) void loadHistory();
         }
       )
       .subscribe();
@@ -247,15 +240,12 @@ export default function BidRecordModal({
     };
   }, [roundId, supabase]);
 
-  useEffect(() => {
-    setFilteredRecords(
+  const filteredRecords = useMemo(() =>
       records.filter(
         (record) =>
           (seatCodeFilter == null || record.seat_code === seatCodeFilter) &&
           (userNameFilter == null || record.user_name === userNameFilter)
-      )
-    );
-  }, [records, seatCodeFilter, userNameFilter]);
+      ), [records, seatCodeFilter, userNameFilter]);
 
   const rankByDict: Record<string, RankByType> = {
     "입찰 횟수": "bid_count",

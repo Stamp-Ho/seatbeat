@@ -19,6 +19,8 @@ import {
 import Link from "next/link";
 import GambleModal from "./components/GambleModal";
 import ConfirmModal from "@/components/ConfirmModal";
+import type { AllocationDisplay, GroupDisplay, RoundDetail, RoundMeta } from "./seatTypes";
+import type { SeatRoundRow } from "@/types/db";
 
 const AdminControlPanel = dynamic(() => import("./AdminControlPanel"), {
   ssr: false
@@ -31,20 +33,20 @@ const AllocationAddModal = dynamic(
   }
 );
 
-export default function SeatsMain({ profile }: { profile: any }) {
+export default function SeatsMain({ profile, classId, archived }: {
+  profile: { id: number; name: string; role: string };
+  classId: number;
+  archived: boolean;
+}) {
   const supabase = useMemo(() => createClient(), []);
 
-  const [rounds, setRounds] = useState<any[]>([]);
-  const [selectedRound, setSelectedRound] = useState<any | null>(null);
+  const [rounds, setRounds] = useState<RoundMeta[]>([]);
+  const [selectedRound, setSelectedRound] = useState<RoundDetail | null>(null);
 
   const [gambleConfirmModalOpen, setGambleConfirmModalOpen] = useState(false);
   const [gambleModalOn, setGambleModalOn] = useState(false);
-  const [updatedSeatSignal, setUpdatedSeatSignal] = useState<{
-    seatCode: string;
-    sequence: number;
-  } | null>(null);
 
-  const [hideDetails, setHideDetails] = useState(false);
+  const hideDetails = selectedRound?.isClosed ?? false;
   // 스크린 샷 모드
   const [screenShotMode, setScreenShotMode] = useState(false);
   // 돈 표시 여부
@@ -56,28 +58,32 @@ export default function SeatsMain({ profile }: { profile: any }) {
   const [isModalOpen, setIsModalOpen] = useState(false);
   const selectedRoundNumberRef = useRef<number | null>(null);
   const alertedSeatLossRef = useRef<string | null>(null);
+  const myOccupiedCodeRef = useRef<string | null>(null);
+  const myGroupIdRef = useRef<string>("");
 
   // 로그인 사용자 정보
   const currentUser = profile;
+  const isSeatAdmin = !archived && ["super_admin", "teacher", "class_admin"].includes(profile.role);
+  const isRoundManager = !archived && ["super_admin", "teacher"].includes(profile.role);
   // 그룹 정렬 기준 (선점 좌석 없으면 상단 노출)
   const [sortGroupsByOccupied, setSortGroupsByOccupied] = useState(true);
 
   // 라운드 메타 정보만 가공 (그룹/좌석 데이터는 포함하지 않음)
-  const buildRoundMeta = (round: any) => ({
+  const buildRoundMeta = useCallback((round: SeatRoundRow): RoundMeta => ({
     ...round,
     roundId: round.id,
     roundNumber: round.round,
     numberPerGroup: round.people_per_group,
-    isClosed: round.is_closed,
-    isGambleEnabled: round.is_gamble_enabled
-  });
+    isClosed: archived || round.is_closed,
+    isGambleEnabled: !archived && !round.is_closed && round.is_gamble_enabled
+  }), [archived]);
 
   // 특정 라운드의 그룹/좌석 원시 데이터를 화면에서 쓰는 형태로 가공
   const buildRoundDetail = (
-    roundMeta: any,
-    groups: any[],
-    allocations: any[]
-  ) => ({
+    roundMeta: RoundMeta,
+    groups: GroupDisplay[],
+    allocations: AllocationDisplay[]
+  ): RoundDetail => ({
     ...roundMeta,
     groups: groups.map((group) => ({
       ...group,
@@ -97,16 +103,16 @@ export default function SeatsMain({ profile }: { profile: any }) {
       current_bid_price: allocation.bid_price,
       locked: allocation.is_locked,
       member_left:
-        allocation.member_left ?? allocation.seat_group?.member_1 ?? null,
+        allocation.member_left,
       member_middle:
-        allocation.member_middle ?? allocation.seat_group?.member_2 ?? null,
+        allocation.member_middle,
       member_right:
-        allocation.member_right ?? allocation.seat_group?.member_3 ?? null
+        allocation.member_right
     }))
   });
 
   // 현재 보고 있는 라운드의 그룹/좌석 데이터만 조회 (불필요한 전체 라운드 조회 방지)
-  const loadRoundDetail = useCallback(async (roundMeta: any) => {
+  const loadRoundDetail = useCallback(async (roundMeta: RoundMeta) => {
     try {
       const result = await getSeatsDataByRounds([roundMeta.id]);
       if (!result.success) {
@@ -123,7 +129,7 @@ export default function SeatsMain({ profile }: { profile: any }) {
 
   const loadData = useCallback(async () => {
     try {
-      const result = await getAllRounds();
+      const result = await getAllRounds(classId);
       if (!result.success) {
         alert(`데이터 로드 에러: ${result.message}`);
         return;
@@ -148,12 +154,12 @@ export default function SeatsMain({ profile }: { profile: any }) {
     } catch (err) {
       console.error("데이터 로드 에러:", err);
     }
-  }, [loadRoundDetail]);
+  }, [loadRoundDetail, classId, buildRoundMeta]);
 
   // 회차 탭 선택 시 해당 회차 데이터만 조회
   const handleSelectRound = useCallback(
-    (r: any) => {
-      setSelectedRound((prev: any) =>
+    (r: RoundMeta) => {
+      setSelectedRound((prev) =>
         prev?.roundId === r.roundId ? prev : { ...r, groups: [], seats: [] }
       );
       void loadRoundDetail(r);
@@ -162,16 +168,21 @@ export default function SeatsMain({ profile }: { profile: any }) {
   );
 
   useEffect(() => {
-    void loadData();
-    // 💡 Supabase Realtime 구독 설정
+    const timer = setTimeout(() => { void loadData(); }, 0);
+    return () => clearTimeout(timer);
+  }, [loadData]);
+
+  useEffect(() => {
+    if (!selectedRound?.id) return;
     const channel = supabase
       .channel("realtime-seats")
       .on(
         "postgres_changes",
         {
           event: "UPDATE",
-          schema: "public",
-          table: "seat_allocations"
+          schema: "global",
+          table: "seat_allocations",
+          filter: `round_id=eq.${selectedRound.id}`,
         },
         (payload) => {
           const updatedSeat = payload.new;
@@ -196,10 +207,6 @@ export default function SeatsMain({ profile }: { profile: any }) {
 
           // 현재 보고 있는 회차와 무관한 변경이면 재조회하지 않음
           if (updatedSeat.round_id === currentRoundId) {
-            setUpdatedSeatSignal((previous) => ({
-              seatCode: String(updatedSeat.seat_code),
-              sequence: (previous?.sequence ?? 0) + 1
-            }));
             void loadData();
           }
         }
@@ -210,25 +217,22 @@ export default function SeatsMain({ profile }: { profile: any }) {
     return () => {
       supabase.removeChannel(channel);
     };
-  }, [loadData, supabase]);
+  }, [loadData, supabase, selectedRound?.id]);
 
   // 신규 배정 모달 열기
   const handleOpenCreateModal = () => {
     setIsModalOpen(true);
   };
 
-  const myOccupiedCodeRef = useRef<string | null>(null);
-  const myGroupIdRef = useRef<string>("");
-
   // 1. 현재 회차의 영구 저장된 전체 짝 목록 (initial_groups)
   const currentGroups = selectedRound?.groups || [];
 
-  // 💡 2. 동명이인이 없으므로 currentGroups에서 내 이름(currentUser.name)이 속한 짝 찾기
+  // Find membership by the stable user ID; names are display values only.
   const myMatchedGroup = currentGroups.find(
-    (g: any) =>
-      g.m1 === currentUser.name ||
-      g.m2 === currentUser.name ||
-      g.m3 === currentUser.name
+    (g) =>
+      g.member_1_id === currentUser.id ||
+      g.member_2_id === currentUser.id ||
+      g.member_3_id === currentUser.id
   );
 
   // 내 그룹 ID 및 그룹명 (예: groupId: "GROUP_1", groupName: "정인호, 김철수")
@@ -237,13 +241,12 @@ export default function SeatsMain({ profile }: { profile: any }) {
 
   // 3. 내가 속한 그룹이 현재 선점하고 있는 구역(A~M) 및 입찰가 정보 검색
   const myOccupiedSeat = selectedRound?.seats?.find(
-    (s: any) => s.current_group_id === myGroupId && myGroupId !== ""
+    (s) => s.current_group_id === myGroupId && myGroupId !== ""
   );
   const myOccupiedCode = myOccupiedSeat?.seat_code || null;
   const myCurrentBidPrice = myOccupiedSeat?.current_bid_price || 0;
 
   useEffect(() => {
-    if (selectedRound) setHideDetails(selectedRound.is_closed);
     selectedRoundNumberRef.current = selectedRound?.roundId ?? null;
   }, [selectedRound]);
 
@@ -264,24 +267,22 @@ export default function SeatsMain({ profile }: { profile: any }) {
           <ArrowLeft className="w-4 h-4" /> 메인 화면으로
         </Link>
         {/* 1. 상단 헤더 */}
-        <div className="flex flex-col sm:flex-row sm:items-center gap-4 w-full">
-          <div className="w-full">
-            <h1 className="text-2xl font-bold text-slate-800 flex items-center gap-2 w-full justify-between">
-              <Armchair className="w-7 h-7 text-indigo-600" />
-              자리 배정 경매
-              {currentUser.role === "super_admin" && (
-                <button
-                  onClick={handleOpenCreateModal}
-                  className="flex items-center ml-auto gap-2 px-3 py-2 sm:px-4 sm:py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold rounded-xl shadow-md transition-all self-start sm:self-auto"
-                >
-                  <PlusCircle className="w-4 h-4" />새 자리 배정 시작
-                </button>
-              )}
+        <div className="flex w-full flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+          <div className="min-w-0">
+            <h1 className="flex items-center gap-2 text-2xl font-bold text-slate-800">
+              <Armchair className="h-7 w-7 shrink-0 text-indigo-600" />
+              <span>자리 배정 경매</span>
             </h1>
             <p className="text-xs text-slate-500 mt-1">
               2주 단위 자리 배정 및 선착순/경매 구역(A~M) 입찰 시스템
             </p>
           </div>
+          {isRoundManager && (
+            <button onClick={handleOpenCreateModal}
+              className="flex shrink-0 items-center gap-2 self-start rounded-xl bg-indigo-600 px-3 py-2 text-xs font-bold text-white shadow-md transition-all hover:bg-indigo-700 sm:self-auto sm:px-4 sm:py-2.5">
+              <PlusCircle className="h-4 w-4" />새 자리 배정 시작
+            </button>
+          )}
         </div>
 
         {/* 2. 회차 선택 탭 */}
@@ -309,7 +310,7 @@ export default function SeatsMain({ profile }: { profile: any }) {
         {/* 3. 내 그룹 및 선점 위치 요약 카드 */}
 
         {/* 4. 어드민 제어 패널 */}
-        {currentUser.role === "super_admin" && selectedRound && (
+        {isRoundManager && selectedRound && (
           <AdminControlPanel
             roundId={selectedRound.roundId}
             isClosed={selectedRound.isClosed}
@@ -335,15 +336,14 @@ export default function SeatsMain({ profile }: { profile: any }) {
                 myGroupId={myGroupId}
                 myGroupName={myGroupName}
                 currentUserName={currentUser.name}
-                isAdmin={currentUser.role === "super_admin"}
+                isAdmin={isSeatAdmin}
                 numberPerGroup={selectedRound.numberPerGroup}
                 loadData={loadData}
                 screenShotMode={screenShotMode}
                 showMoney={showMoney}
                 hideDetails={hideDetails}
                 roundTitle={selectedRound.title}
-                isClosed={selectedRound.isClosed}
-                updatedSeatSignal={updatedSeatSignal}
+                isClosed={archived || selectedRound.isClosed}
                 canUpdatePriceForcefully={canUpdatePriceForcefully}
               />
             </div>
@@ -523,19 +523,19 @@ export default function SeatsMain({ profile }: { profile: any }) {
                 <div className="space-y-2 max-h-85.5 overflow-y-auto pr-1">
                   {/* 우측 짝 카드 리스트 내부 */}
                   {(sortGroupsByOccupied
-                    ? [...currentGroups].sort((a: any, b: any) => {
+                    ? [...currentGroups].sort((a, b) => {
                         const aOccupied = selectedRound.seats.some(
-                          (s: any) => s.current_group_id === a.groupId
+                          (s) => s.current_group_id === a.groupId
                         );
                         const bOccupied = selectedRound.seats.some(
-                          (s: any) => s.current_group_id === b.groupId
+                          (s) => s.current_group_id === b.groupId
                         );
                         return aOccupied === bOccupied ? 0 : aOccupied ? 1 : -1;
                       })
                     : currentGroups
-                  ).map((g: any, idx: number) => {
+                  ).map((g, idx) => {
                     const occupiedSeat = selectedRound.seats.find(
-                      (s: any) => s.current_group_id === g.groupId
+                      (s) => s.current_group_id === g.groupId
                     );
 
                     return (
@@ -590,6 +590,7 @@ export default function SeatsMain({ profile }: { profile: any }) {
         {/* 신규 자리 배정 생성 모달 */}
         {isModalOpen && (
           <AllocationAddModal
+            classId={classId}
             onClose={() => setIsModalOpen(false)}
             rounds={rounds}
             loadData={loadData}
@@ -599,7 +600,6 @@ export default function SeatsMain({ profile }: { profile: any }) {
         {gambleModalOn && (
           <GambleModal
             seatId={myOccupiedSeat?.id || ""}
-            userName={currentUser.name}
             onClose={() => setGambleModalOn(false)}
           />
         )}

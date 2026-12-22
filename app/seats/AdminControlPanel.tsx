@@ -69,8 +69,8 @@ export default function AdminControlPanel({
       }
       try {
         await refreshAuctionState();
-      } catch (err: any) {
-        alert(`상태 변경 에러: ${err.message}`);
+      } catch (err: unknown) {
+        alert(`상태 변경 에러: ${err instanceof Error ? err.message : "처리 중 오류가 발생했습니다."}`);
       }
     });
   };
@@ -84,8 +84,8 @@ export default function AdminControlPanel({
       }
       try {
         await refreshAuctionState();
-      } catch (err: any) {
-        alert(`도박 상태 변경 에러: ${err.message}`);
+      } catch (err: unknown) {
+        alert(`도박 상태 변경 에러: ${err instanceof Error ? err.message : "처리 중 오류가 발생했습니다."}`);
       }
     });
   };
@@ -99,8 +99,8 @@ export default function AdminControlPanel({
       }
       try {
         await refreshAuctionState();
-      } catch (err: any) {
-        alert(`방패 초기화 에러: ${err.message}`);
+      } catch (err: unknown) {
+        alert(`방패 초기화 에러: ${err instanceof Error ? err.message : "처리 중 오류가 발생했습니다."}`);
       }
     });
   };
@@ -114,8 +114,8 @@ export default function AdminControlPanel({
       }
       try {
         await refreshAuctionState();
-      } catch (err: any) {
-        alert(`모든 방패 초기화 에러: ${err.message}`);
+      } catch (err: unknown) {
+        alert(`모든 방패 초기화 에러: ${err instanceof Error ? err.message : "처리 중 오류가 발생했습니다."}`);
       }
     });
   };

@@ -30,8 +30,10 @@ interface SeatData {
   member_left: string | null;
   member_middle: string | null;
   member_right: string | null;
+  member_left_id: number | null;
+  member_middle_id: number | null;
+  member_right_id: number | null;
   current_bid_price: number;
-  is_closed: boolean;
   is_locked: boolean;
   updated_at: string;
 }
@@ -50,7 +52,6 @@ export default function ClassroomGrid({
   showMoney,
   roundTitle,
   isClosed,
-  updatedSeatSignal,
   canUpdatePriceForcefully,
 }: {
   roundId: number;
@@ -66,7 +67,6 @@ export default function ClassroomGrid({
   showMoney: boolean;
   roundTitle: string;
   isClosed: boolean;
-  updatedSeatSignal: { seatCode: string; sequence: number } | null;
   canUpdatePriceForcefully: boolean;
 }) {
   const [isPending, startTransition] = useTransition();
@@ -74,10 +74,10 @@ export default function ClassroomGrid({
   const [hoveredSeatCode, setHoveredSeatCode] = useState<string | null>(null);
   // 💡 드래그 중인 타일의 시각적 피드백 상태 (드롭 호버 중인 구역 코드)
   const [dragOverCode, setDragOverCode] = useState<string | null>(null);
-  const [tatalCost, setTotalCost] = useState<number>(0);
   const [recordModalOpen, setRecordModalOpen] = useState(false);
 
-  const [bidingSeatCode, setBidingSeatCode] = useState<string | null>(null);
+  const [pendingSeatCode, setBidingSeatCode] = useState<string | null>(null);
+  const [bidUpdatedAt, setBidUpdatedAt] = useState<string | null>(null);
   const [bidingPrice, setBidingPrice] = useState<number | null>(null);
 
   const [editConfig, setEditConfig] = useState<{
@@ -87,28 +87,18 @@ export default function ClassroomGrid({
 
   const seatMap = numberPerGroup === 3 ? SEAT_MAP_FOR_3 : SEAT_MAP;
 
-  const [myPrice, setMyPrice] = useState<number>(0);
+  const myPrice = seatList.find((seat) => seat.current_group_id === myGroupId)?.current_bid_price ?? 0;
+  const tatalCost = seatList.reduce((total, seat) => total + seat.current_bid_price
+    * (CORNER_SEATS.includes(seat.seat_code) ? 1 : numberPerGroup), 0);
+  const bidOutdated = pendingSeatCode !== null
+    && seatList.find((seat) => seat.seat_code === pendingSeatCode)?.updated_at !== bidUpdatedAt;
+  const bidingSeatCode = bidOutdated ? null : pendingSeatCode;
 
   useEffect(() => {
-    let result = 0;
-    seatList.forEach(
-      (s) =>
-        (result +=
-          s.current_bid_price * (CORNER_SEATS.includes(s.seat_code) ? 1 : 2)),
-    );
-    setMyPrice(
-      seatList.filter((s) => s.current_group_id === myGroupId)[0]
-        ?.current_bid_price || 0,
-    );
-    setTotalCost(result);
-  }, [seatList]);
-
-  useEffect(() => {
-    if (updatedSeatSignal?.seatCode === bidingSeatCode) {
-      setBidingSeatCode(null);
+    if (bidOutdated) {
       alert("입찰 대상 좌석이 업데이트되었습니다.");
     }
-  }, [updatedSeatSignal]);
+  }, [bidOutdated]);
   const getSeatInfo = (code: string) =>
     seatList.find((s) => s.seat_code === code);
 
@@ -123,6 +113,7 @@ export default function ClassroomGrid({
       return;
     }
     setBidingSeatCode(code);
+    setBidUpdatedAt(getSeatInfo(code)?.updated_at ?? null);
     setBidingPrice(price);
   };
   // 클릭 입찰 함수
@@ -141,13 +132,6 @@ export default function ClassroomGrid({
         const result = await placeBid({
           allocationId: Number(seat.id),
           nextGroupId: Number(myGroupId),
-          userName: currentUserName,
-          prevUsers: [
-            seat.member_left ?? "",
-            seat.member_middle ?? "",
-            seat.member_right ?? "",
-          ].filter((m) => m !== ""),
-          seatCode: code,
         });
         if (!result.success) {
           alert(`입찰 실패: ${result.message}`);
@@ -155,8 +139,8 @@ export default function ClassroomGrid({
         }
         loadData();
         setHoveredSeatCode(null);
-      } catch (err: any) {
-        alert(`입찰 실패: ${err.message}`);
+      } catch (err: unknown) {
+        alert(`입찰 실패: ${err instanceof Error ? err.message : "처리 중 오류가 발생했습니다."}`);
       } finally {
         setBidingSeatCode(null);
       }
@@ -172,16 +156,14 @@ export default function ClassroomGrid({
       const result = await placeBid({
         allocationId: Number(seat.id),
         nextGroupId: Number(targetGroupId),
-        userName: currentUserName,
-        seatCode: code,
       });
       if (!result.success) {
         alert(`드롭 배정 실패: ${result.message}`);
         return;
       }
       loadData();
-    } catch (err: any) {
-      alert(`드롭 배정 실패: ${err.message}`);
+    } catch (err: unknown) {
+      alert(`드롭 배정 실패: ${err instanceof Error ? err.message : "처리 중 오류가 발생했습니다."}`);
     }
   };
 
@@ -197,23 +179,17 @@ export default function ClassroomGrid({
     try {
       const result = await assignDetailedSeat({
         allocationId: Number(seatId),
-        memberLeft: swap1and2
-          ? (seat.member_middle ?? null)
-          : (seat.member_left ?? null),
-        memberMiddle: swap1and2
-          ? (seat.member_left ?? null)
-          : (seat.member_right ?? null),
-        memberRight: swap1and2
-          ? (seat.member_right ?? null)
-          : (seat.member_middle ?? null),
+        memberLeftId: swap1and2 ? seat.member_middle_id : seat.member_left_id,
+        memberMiddleId: swap1and2 ? seat.member_left_id : seat.member_right_id,
+        memberRightId: swap1and2 ? seat.member_right_id : seat.member_middle_id,
       });
       if (!result.success) {
         alert(`위치 변경 실패: ${result.message}`);
         return;
       }
       loadData();
-    } catch (err: any) {
-      alert(`위치 변경 실패: ${err.message}`);
+    } catch (err: unknown) {
+      alert(`위치 변경 실패: ${err instanceof Error ? err.message : "처리 중 오류가 발생했습니다."}`);
     }
   };
   const handleLockClick = async (seatId: string) => {
@@ -224,8 +200,8 @@ export default function ClassroomGrid({
         return;
       }
       loadData();
-    } catch (err: any) {
-      alert(`좌석 잠금/해제 실패: ${err.message}`);
+    } catch (err: unknown) {
+      alert(`좌석 잠금/해제 실패: ${err instanceof Error ? err.message : "처리 중 오류가 발생했습니다."}`);
     }
   };
 
@@ -353,9 +329,9 @@ export default function ClassroomGrid({
     </div>
   );
 
-  function renderTile(tile: any) {
-    const seatInfo = getSeatInfo(tile.code);
-    if (!seatInfo || tile.type === "restricted" || tile.type === "thinking") {
+  function renderTile(tile: SeatTile) {
+    const seatInfo = tile.code ? getSeatInfo(tile.code) : undefined;
+    if (tile.type !== "seat" || !seatInfo) {
       return (
         <div
           key={tile.num}
@@ -365,7 +341,7 @@ export default function ClassroomGrid({
             {tile.num}
           </span>
           <span className="text-[9px] sm:text-sm font-bold text-slate-500 mb-0.5">
-            {tile.name}
+            {tile.name ?? "미배정"}
           </span>
         </div>
       );
@@ -600,8 +576,8 @@ export default function ClassroomGrid({
                     }
                     setEditConfig(null);
                     await loadData();
-                  } catch (err: any) {
-                    alert(`가격 수정 실패: ${err.message}`);
+                  } catch (err: unknown) {
+                    alert(`가격 수정 실패: ${err instanceof Error ? err.message : "처리 중 오류가 발생했습니다."}`);
                   }
                 });
               }}
@@ -675,8 +651,8 @@ export default function ClassroomGrid({
                           return;
                         }
                         await loadData();
-                      } catch (err: any) {
-                        alert(`삭제 에러: ${err.message}`);
+                      } catch (err: unknown) {
+                        alert(`삭제 에러: ${err instanceof Error ? err.message : "처리 중 오류가 발생했습니다."}`);
                       }
                     });
                   }
@@ -703,7 +679,9 @@ export default function ClassroomGrid({
 }
 
 const positions = ["left", "middle", "right"] as const;
-const SEAT_MAP = [
+type SeatTile = { num: number; type: "seat"; code: string; pos: 0 | 1 | 2; name?: string }
+  | { num: number; type: "restricted" | "thinking"; name: string; code?: never; pos?: never };
+const SEAT_MAP: SeatTile[] = [
   { num: 1, type: "seat", code: "가", pos: 1 },
   { num: 2, type: "seat", code: "A", pos: 0 },
   { num: 3, type: "seat", code: "A", pos: 1 },
@@ -739,42 +717,12 @@ const SEAT_MAP = [
   { num: 29, type: "seat", code: "M", pos: 1 },
   { num: 30, type: "thinking", name: "생각의자" },
 ];
-const SEAT_MAP_FOR_3 = [
-  { num: 1, type: "seat", code: "A", pos: 0 },
-  { num: 2, type: "seat", code: "A", pos: 1 },
-  { num: 3, type: "seat", code: "O", pos: 0 },
-  { num: 4, type: "seat", code: "O", pos: 1 },
-  { num: 5, type: "seat", code: "B", pos: 0 },
-  { num: 6, type: "seat", code: "B", pos: 1 },
-
-  { num: 7, type: "seat", code: "C", pos: 0 },
-  { num: 8, type: "seat", code: "C", pos: 1 },
-  { num: 9, type: "seat", code: "D", pos: 0 },
-  { num: 10, type: "seat", code: "D", pos: 1 },
-  { num: 11, type: "seat", code: "E", pos: 0 },
-  { num: 12, type: "seat", code: "E", pos: 1 },
-
-  { num: 13, type: "seat", code: "F", pos: 0 },
-  { num: 14, type: "seat", code: "F", pos: 1 },
-  { num: 15, type: "seat", code: "G", pos: 0 },
-  { num: 16, type: "seat", code: "G", pos: 1 },
-  { num: 17, type: "seat", code: "H", pos: 0 },
-  { num: 18, type: "seat", code: "H", pos: 1 },
-
-  { num: 19, type: "seat", code: "I", pos: 0 },
-  { num: 20, type: "seat", code: "I", pos: 1 },
-  { num: 21, type: "seat", code: "J", pos: 0 },
-  { num: 22, type: "seat", code: "J", pos: 1 },
-  { num: 23, type: "seat", code: "K", pos: 0 },
-  { num: 24, type: "seat", code: "K", pos: 1 },
-
-  { num: 25, type: "seat", code: "다", pos: 1 },
-  { num: 26, type: "seat", code: "L", pos: 0 },
-  { num: 27, type: "seat", code: "L", pos: 1 },
-  { num: 28, type: "seat", code: "M", pos: 0 },
-  { num: 29, type: "seat", code: "M", pos: 1 },
-  { num: 30, type: "thinking", name: "생각의자" },
-];
+const SEAT_MAP_FOR_3: SeatTile[] = Array.from({ length: 30 }, (_, index) => ({
+  num: index + 1,
+  type: "seat",
+  code: String.fromCharCode(65 + Math.floor(index / 3)),
+  pos: (index % 3) as 0 | 1 | 2,
+}));
 
 const CORNER_SEATS = ["가", "나", "다"];
 

@@ -1,606 +1,277 @@
 "use server";
 
-import { createClient } from "@/utils/supabase/server";
 import { revalidatePath } from "next/cache";
+import { requireAuth } from "@/utils/auth";
+import { requireClassAccess } from "@/utils/auth/guards";
+import { createClient } from "@/utils/supabase/server";
+import type { SeatAllocationRow, SeatGroupRow, SeatRoundRow, SeatBidHistoryRow } from "@/types/db";
 
-// =================================================================
-// Types
-// =================================================================
-
+export interface GroupRequest {
+  groupName: string;
+  member_1_id: number;
+  member_2_id?: number | null;
+  member_3_id?: number | null;
+}
 export interface CreateRoundRequest {
+  classId: number;
   round: number;
   title: string;
   peoplePerGroup: number;
   isGambleEnabled?: boolean;
   seatCodes?: string[];
-  initialGroups?: {
-    groupName: string;
-    member_1?: string;
-    member_2?: string;
-    member_3?: string;
-  }[];
+  initialGroups?: GroupRequest[];
 }
-
-export interface GroupRequest {
-  groupName: string;
-  member_1?: string;
-  member_2?: string;
-  member_3?: string;
-}
-
-export interface BidRequest {
-  allocationId: number;
-  nextGroupId: number;
-  userName: string;
-  prevUsers?: string[];
-  seatCode: string;
-}
-
-export interface GambleRequest {
-  allocationId: number;
-  userName: string;
-}
-
+export interface BidRequest { allocationId: number; nextGroupId: number }
+export interface GambleRequest { allocationId: number }
 export interface DetailAssignRequest {
   allocationId: number;
-  memberLeft: string | null;
-  memberMiddle: string | null;
-  memberRight: string | null;
+  memberLeftId: number | null;
+  memberMiddleId: number | null;
+  memberRightId: number | null;
 }
+export type ActionResult<T> = { success: true; data: T } | { success: false; message: string };
+type Member = { id: number; username: string; mattermost_username: string | null };
+type GroupJoin = SeatGroupRow & { member_1: Member; member_2: Member | null; member_3: Member | null };
+type AllocationJoin = SeatAllocationRow & {
+  member_left: Member | null; member_middle: Member | null; member_right: Member | null;
+  seat_group: { group_name: string } | null;
+};
+const groupSelect = `*, member_1:users!seat_groups_member_1_id_fkey(id,username,mattermost_username),
+  member_2:users!seat_groups_member_2_id_fkey(id,username,mattermost_username),
+  member_3:users!seat_groups_member_3_id_fkey(id,username,mattermost_username)`;
+const allocationSelect = `*, seat_group:seat_groups!fk_seat_allocations_group_round(group_name),
+  member_left:users!seat_allocations_member_left_id_fkey(id,username,mattermost_username),
+  member_middle:users!seat_allocations_member_middle_id_fkey(id,username,mattermost_username),
+  member_right:users!seat_allocations_member_right_id_fkey(id,username,mattermost_username)`;
+const seatAdmins = ["super_admin", "teacher", "class_admin"] as const;
+const roundManagers = ["super_admin", "teacher"] as const;
 
-export type ActionResult<T> =
-  | { success: true; data: T }
-  | { success: false; message: string };
-
-const failure = (message: string): { success: false; message: string } => ({
-  success: false,
-  message
-});
-
-// =================================================================
-// 1. 라운드 관리 (Round Management)
-// =================================================================
-
-/**
- * 모든 라운드 조회 (round 오름차순)
- */
-export async function getAllRounds() {
+async function run<T>(work: () => Promise<T>): Promise<ActionResult<T>> {
+  try { return { success: true, data: await work() }; }
+  catch (error) { return { success: false, message: error instanceof Error ? error.message : "좌석 작업에 실패했습니다." }; }
+}
+function validId(id: number) {
+  if (!Number.isSafeInteger(id) || id < 1) throw new Error("올바르지 않은 ID입니다.");
+}
+async function roundContext(roundId: number, write = false, admin = false, manageRound = false) {
+  validId(roundId);
+  const { status, profile } = await requireAuth();
+  if (status !== "AUTHORIZED" || !profile) throw new Error("로그인이 필요합니다.");
   const supabase = await createClient();
-
-  const { data, error } = await supabase
-    .from("seat_rounds")
-    .select("*")
-    .order("round", { ascending: false });
-
-  if (error) return failure(error.message);
-  return { success: true as const, data };
+  const { data, error } = await supabase.from("seat_rounds").select("*")
+    .eq("id", roundId).maybeSingle();
+  const round = data as SeatRoundRow | null;
+  if (error) throw new Error(error.message);
+  if (!round) throw new Error("회차를 찾을 수 없거나 접근 권한이 없습니다.");
+  await requireClassAccess(round.class_id, {
+    write, roles: manageRound ? roundManagers : admin ? seatAdmins : undefined,
+  });
+  return { supabase, round, profile };
+}
+async function allocationContext(allocationId: number, admin = false) {
+  validId(allocationId);
+  const { status } = await requireAuth();
+  if (status !== "AUTHORIZED") throw new Error("로그인이 필요합니다.");
+  const supabase = await createClient();
+  const { data, error } = await supabase.from("seat_allocations").select("round_id")
+    .eq("id", allocationId).maybeSingle();
+  if (error) throw new Error(error.message);
+  if (!data) throw new Error("좌석을 찾을 수 없거나 접근 권한이 없습니다.");
+  return roundContext(data.round_id, true, admin);
+}
+function displayGroup(group: GroupJoin) {
+  return { ...group, member_1: group.member_1?.username ?? null,
+    member_2: group.member_2?.username ?? null, member_3: group.member_3?.username ?? null };
+}
+function displayAllocation(seat: AllocationJoin) {
+  return { ...seat, member_left: seat.member_left?.username ?? null,
+    member_middle: seat.member_middle?.username ?? null, member_right: seat.member_right?.username ?? null };
 }
 
-/**
- * 라운드 생성 및 기본 좌석(기본 A~M) 일괄 생성
- */
+export async function getAllRounds(classId: number) {
+  return run(async () => {
+    await requireClassAccess(classId);
+    const supabase = await createClient();
+    const { data, error } = await supabase.from("seat_rounds").select("*")
+      .eq("class_id", classId).order("round", { ascending: false })
+      .overrideTypes<SeatRoundRow[], { merge: false }>();
+    if (error) throw new Error(error.message);
+    return data;
+  });
+}
 export async function createRound(request: CreateRoundRequest) {
-  const supabase = await createClient();
-
-  // 1. 라운드 생성
-  const { data: roundData, error: roundError } = await supabase
-    .from("seat_rounds")
-    .insert({
-      round: request.round,
-      title: request.title,
-      people_per_group: request.peoplePerGroup,
-      is_gamble_enabled: request.isGambleEnabled ?? true
-    })
-    .select()
-    .single();
-
-  if (roundError) return failure(roundError.message);
-
-  // 2. 기본 좌석 목록 구성 (입력값이 없으면 A~M)
-  const defaultCodes = [
-    "A",
-    "B",
-    "C",
-    "D",
-    "E",
-    "F",
-    "G",
-    "H",
-    "I",
-    "J",
-    "K",
-    "L",
-    "M",
-    "가",
-    "나",
-    "다"
-  ];
-  const seatCodes =
-    request.seatCodes && request.seatCodes.length > 0
-      ? request.seatCodes
-      : defaultCodes;
-
-  const allocationsToInsert = seatCodes.map((code) => ({
-    round_id: roundData.id,
-    seat_code: code,
-    bid_price: 0,
-    is_locked: false
-  }));
-
-  const seatGroupsToInsert =
-    request.initialGroups?.map((group) => ({
-      round_id: roundData.id,
-      group_name: group.groupName,
-      member_1: group.member_1 ?? null,
-      member_2: group.member_2 ?? null,
-      member_3: group.member_3 ?? null
-    })) ?? [];
-
-  const { error: allocationError } = await supabase
-    .from("seat_allocations")
-    .insert(allocationsToInsert);
-
-  if (allocationError) return failure(allocationError.message);
-
-  if (seatGroupsToInsert.length > 0) {
-    const { error: seatGroupError } = await supabase
-      .from("seat_groups")
-      .insert(seatGroupsToInsert);
-    if (seatGroupError) return failure(seatGroupError.message);
-  }
-
-  revalidatePath("/seats");
-  return { success: true as const, data: roundData };
-}
-
-/**
- * 라운드 마감
- */
-export async function closeRound(roundId: number) {
-  const supabase = await createClient();
-
-  const { data, error } = await supabase
-    .from("seat_rounds")
-    .update({ is_closed: true })
-    .eq("id", roundId)
-    .select()
-    .single();
-
-  if (error) return failure(error.message);
-  revalidatePath("/seats");
-  return { success: true as const, data };
-}
-
-/**
- * 라운드 재오픈
- */
-export async function openRound(roundId: number) {
-  const supabase = await createClient();
-
-  const { data, error } = await supabase
-    .from("seat_rounds")
-    .update({ is_closed: false })
-    .eq("id", roundId)
-    .select()
-    .single();
-
-  if (error) return failure(error.message);
-  revalidatePath("/seats");
-  return { success: true as const, data };
-}
-
-/**
- * 라운드 도박 허용/금지 토글
- */
-export async function toggleGamble(roundId: number) {
-  const supabase = await createClient();
-
-  // 1. 현재 도박 허용 상태 조회
-  const { data: current, error: fetchError } = await supabase
-    .from("seat_rounds")
-    .select("is_gamble_enabled")
-    .eq("id", roundId)
-    .single();
-
-  if (fetchError || !current) {
-    return failure("존재하지 않는 라운드입니다.");
-  }
-
-  // 2. 상태 반전 업데이트
-  const { data, error: updateError } = await supabase
-    .from("seat_rounds")
-    .update({
-      is_gamble_enabled: !current.is_gamble_enabled
-    })
-    .eq("id", roundId)
-    .select()
-    .single();
-
-  if (updateError) return failure(updateError.message);
-  revalidatePath("/seats");
-  return { success: true as const, data };
-}
-
-/**
- * 라운드 삭제 (CASCADE에 의해 관련 그룹, 좌석, 히스토리 자동 삭제)
- */
-export async function deleteRound(roundId: number) {
-  const supabase = await createClient();
-
-  const { error } = await supabase
-    .from("seat_rounds")
-    .delete()
-    .eq("id", roundId);
-
-  if (error) return failure(error.message);
-  revalidatePath("/seats");
-  return { success: true as const, data: true };
-}
-
-// =================================================================
-// 2. 그룹 편성 (Group Management)
-// =================================================================
-
-/**
- * 특정 라운드의 그룹 목록 조회
- */
-export async function getGroupsByRound(roundNumber: number) {
-  const supabase = await createClient();
-
-  const { data, error } = await supabase
-    .from("seat_groups")
-    .select("*")
-    .eq("round", roundNumber)
-    .order("id", { ascending: true });
-
-  if (error) return failure(error.message);
-  return { success: true as const, data };
-}
-
-/**
- * 신규 그룹 등록
- */
-export async function createGroup(round: number, request: GroupRequest) {
-  const supabase = await createClient();
-
-  const { data, error } = await supabase
-    .from("seat_groups")
-    .insert({
-      round: round,
-      group_name: request.groupName,
-      member_1: request.member_1 ?? null,
-      member_2: request.member_2 ?? null,
-      member_3: request.member_3 ?? null
-    })
-    .select()
-    .single();
-
-  if (error) return failure(error.message);
-  revalidatePath("/seats");
-  return { success: true as const, data };
-}
-
-/**
- * 좌석 배정 초기화 (deleteAllocation)
- */
-export async function deleteAllocation(allocationId: number) {
-  const supabase = await createClient();
-
-  const { data, error } = await supabase
-    .from("seat_allocations")
-    .update({
-      group_id: null,
-      member_left: null,
-      member_middle: null,
-      member_right: null,
-      bid_price: 0
-    })
-    .eq("id", allocationId)
-    .select()
-    .single();
-
-  if (error) return failure(error.message);
-  revalidatePath("/seats");
-  return { success: true as const, data };
-}
-
-// =================================================================
-// 3. 좌석 배정 및 입찰 / Gamble (Seat Allocation & Bidding)
-// =================================================================
-
-/**
- * 특정 라운드의 좌석 배정 현황 조회 (seat_code 오름차순)
- */
-export async function getAllocationsByRound(round_id: number) {
-  const supabase = await createClient();
-
-  const { data, error } = await supabase
-    .from("seat_allocations")
-    .select(
-      `
-      *,
-      seat_group:group_id (
-        group_name
-      )
-    `
-    )
-    .eq("round_id", round_id)
-    .order("seat_code", { ascending: true });
-
-  if (error) return failure(error.message);
-  return { success: true, data };
-}
-
-export async function getSeatsDataByRounds(roundIds: number[]) {
-  if (!roundIds.length)
-    return { success: true as const, data: { groups: [], allocations: [] } };
-
-  const supabase = await createClient();
-
-  // 단 2번의 DB 쿼리를 병렬 실행
-  const [groupsRes, allocationsRes] = await Promise.all([
-    supabase
-      .from("seat_groups")
-      .select("*")
-      .in("round_id", roundIds)
-      .order("id", { ascending: true }),
-
-    supabase
-      .from("seat_allocations")
-      .select(
-        `
-        *,
-        seat_group:group_id (
-          group_name
-        )
-      `
-      )
-      .in("round_id", roundIds)
-      .order("seat_code", { ascending: true })
-  ]);
-
-  if (groupsRes.error) return failure(groupsRes.error.message);
-  if (allocationsRes.error) return failure(allocationsRes.error.message);
-
-  return {
-    success: true as const,
-    data: { groups: groupsRes.data, allocations: allocationsRes.data }
-  };
-}
-/**
- * 일반 입찰 (RPC 호출)
- */
-export async function placeBid(request: BidRequest) {
-  const supabase = await createClient();
-
-  const { data, error } = await supabase.rpc("place_bid_with_shield", {
-    p_allocation_id: request.allocationId,
-    p_next_group_id: request.nextGroupId,
-    p_user_name: request.userName
-  });
-
-  if (error) return failure(error.message);
-  else {
-    try {
-      if (
-        request.prevUsers &&
-        request.prevUsers.length > 0 &&
-        request.seatCode
-      ) {
-        sendMattermostNoticeOnSeatBid({
-          seatCode: request.seatCode,
-          attacker: request.userName,
-          victims: request.prevUsers
-        });
-      }
-    } catch (err: any) {
-      console.error(`Failed to send Mattermost notice: ${err.message}`);
-    }
-  }
-  revalidatePath("/seats");
-  return { success: true as const, data };
-}
-
-/**
- * 행운 뽑기 입찰 (RPC 호출)
- */
-export async function gambleBid(request: GambleRequest) {
-  const supabase = await createClient();
-  const isWin = Math.random() * 100 < 20;
-  const priceChange = isWin ? 2500 : -500;
-
-  const { data, error } = await supabase.rpc("gamble_bid", {
-    p_allocation_id: request.allocationId,
-    p_user_name: request.userName,
-    p_price_change: priceChange
-  });
-
-  if (error) return failure(error.message);
-  revalidatePath("/seats");
-  return { success: true as const, data: { record: data, isWin } };
-}
-
-/**
- * 최종 낙찰 후 세부 자리(좌/중/우) 지정
- */
-export async function assignDetailedSeat(request: DetailAssignRequest) {
-  const supabase = await createClient();
-
-  const { data, error } = await supabase
-    .from("seat_allocations")
-    .update({
-      member_left: request.memberLeft ?? null,
-      member_middle: request.memberMiddle ?? null,
-      member_right: request.memberRight ?? null
-    })
-    .eq("id", request.allocationId)
-    .select()
-    .single();
-
-  if (error) return failure(error.message);
-  revalidatePath("/seats");
-  return { success: true as const, data };
-}
-
-/**
- * 좌석 잠금 및 잠금 해제 토글
- */
-export async function toggleLockSeat(allocationId: number) {
-  const supabase = await createClient();
-
-  // 1. 현재 락 상태 조회
-  const { data: current, error: fetchError } = await supabase
-    .from("seat_allocations")
-    .select("is_locked")
-    .eq("id", allocationId)
-    .single();
-
-  if (fetchError || !current) {
-    return failure("존재하지 않는 좌석입니다.");
-  }
-
-  // 2. 상태 반전 업데이트
-  const { data, error: updateError } = await supabase
-    .from("seat_allocations")
-    .update({
-      is_locked: !current.is_locked
-    })
-    .eq("id", allocationId)
-    .select()
-    .single();
-
-  if (updateError) return failure(updateError.message);
-  revalidatePath("/seats");
-  return { success: true as const, data };
-}
-
-// =================================================================
-// 4. 히스토리 조회 (History)
-// =================================================================
-
-/**
- * 특정 라운드의 입찰 기록 조회 (created_at 내림차순)
- */
-export async function getHistoriesByRound(round_id: number) {
-  const supabase = await createClient();
-
-  const { data, error } = await supabase
-    .from("seat_bid_histories")
-    .select("*")
-    .eq("round_id", round_id)
-    .order("created_at", { ascending: false });
-
-  if (error) return failure(error.message);
-  return { success: true as const, data };
-}
-
-/**
- * 좌석 입찰시 메터모스트 알림 전송
- */
-export const sendMattermostNoticeOnSeatBid = async ({
-  victims,
-  seatCode,
-  attacker
-}: {
-  victims: string[];
-  seatCode: string;
-  attacker: string;
-}) => {
-  const webhookUrl = process.env.MATTERMOST_CLASS_WEBHOOK;
-  //console.log("webhookUrl:", webhookUrl);
-  if (!webhookUrl) {
-    return failure("매터모스트 클래스 웹훅이 정의되지 않았습니다.");
-  }
-  const message = `### 🚨 좌석 입찰 알림 🚨
-코드: ${seatCode} | ${attacker} ⚔️ [ ${victims.map((v) => MATTERMOST_USER_IDS[v]).join(", ")} ]
-[수복하러 가기](https://12ban.vercel.app/seats)`;
-  try {
-    const response = await fetch(webhookUrl, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json"
-      },
-      body: JSON.stringify({
-        text: message
-      })
+  return run(async () => {
+    await requireClassAccess(request.classId, { write: true, roles: roundManagers });
+    const supabase = await createClient();
+    const { data, error } = await supabase.rpc("create_seat_round", {
+      p_class_id: request.classId, p_round: request.round, p_title: request.title,
+      p_people_per_group: request.peoplePerGroup, p_is_gamble_enabled: request.isGambleEnabled ?? true,
+      p_seat_codes: request.seatCodes ?? (request.peoplePerGroup === 3
+        ? [..."ABCDEFGHIJ"] : [..."ABCDEFGHIJKLM", "가", "나", "다"]),
+      p_initial_groups: (request.initialGroups ?? []).map((g) => ({
+        group_name: g.groupName, member_1_id: g.member_1_id,
+        member_2_id: g.member_2_id ?? null, member_3_id: g.member_3_id ?? null,
+      })),
     });
-    if (!response.ok) {
-      return failure(`매터모스트 알림 전송 실패: ${response.statusText}`);
-    }
-  } catch (error) {
-    console.error("Failed to send Mattermost webhook:", error);
-    return failure("매터모스트 알림 전송 중 오류가 발생했습니다.");
-  }
-  return { success: true as const, data: null };
-};
-
-const MATTERMOST_USER_IDS: Record<string, string> = {
-  강명환: "@myunghwan0421",
-  강명묵: "@b2000kang",
-  강정훈: "@leokang123",
-  김민철: "@alscjf126",
-  김태엽: "@tyup303",
-  김태원: "@ktw495",
-  김한나: "@govmfkdtm",
-  박경진: "@p_star16",
-  박재윤: "@dbslzhs77",
-  박현도: "@atto08",
-  윤동현: "@daven1210",
-  이가은: "@helenalee02",
-  이동원: "@atropic159",
-  이찬원: "@clw8679",
-  이채원: "@sandy2011",
-  이상은: "@sangrlo",
-  송강규: "@sgk1004s",
-  장세정: "@jjssj343",
-  장익환: "@bluensky0213",
-  장지현: "@wlguswlgus989",
-  전승현: "@dokv1004",
-  정승현: "@sj06937",
-  정인호: "@stampho",
-  정제영: "@aia1235",
-  조동휘: "@whehdgnl1998",
-  차민수: "@minns00",
-  차은수: "@eunsu321"
-};
-
-/*
- * 방패 초기화 관련 액션
- */
-export async function resetEmptyShield(roundId: number) {
-  const supabase = await createClient();
-
-  const { error } = await supabase
-    .from("seat_allocations")
-    .update({ updated_at: new Date() })
-    .eq("round_id", roundId)
-    .is("group_id", null);
-
-  if (error) return failure(error.message);
-  return { success: true as const, data: null };
+    if (error) throw new Error(error.message);
+    revalidatePath("/seats");
+    return data;
+  });
 }
-
-export async function resetAllShields(roundId: number) {
-  const supabase = await createClient();
-
-  const { error } = await supabase
-    .from("seat_allocations")
-    .update({ updated_at: new Date() })
-    .eq("round_id", roundId);
-
-  if (error) return failure(error.message);
-  return { success: true as const, data: null };
+async function updateRound(roundId: number, update: { is_closed?: boolean; is_gamble_enabled?: boolean }) {
+  const { supabase } = await roundContext(roundId, true, false, true);
+  const { data, error } = await supabase.from("seat_rounds").update(update).eq("id", roundId).select().single();
+  if (error) throw new Error(error.message);
+  revalidatePath("/seats");
+  return data;
 }
-
+export async function closeRound(roundId: number) { return run(() => updateRound(roundId, { is_closed: true })); }
+export async function openRound(roundId: number) { return run(() => updateRound(roundId, { is_closed: false })); }
+export async function toggleGamble(roundId: number) {
+  return run(async () => {
+    const { round } = await roundContext(roundId, true, false, true);
+    return updateRound(roundId, { is_gamble_enabled: !round.is_gamble_enabled });
+  });
+}
+export async function deleteRound(roundId: number) {
+  return run(async () => {
+    const { supabase } = await roundContext(roundId, true, false, true);
+    const { error } = await supabase.rpc("delete_seat_round", { p_round_id: roundId });
+    if (error) throw new Error(error.message);
+    revalidatePath("/seats");
+    return true;
+  });
+}
+export async function getGroupsByRound(roundId: number) {
+  return run(async () => {
+    const { supabase } = await roundContext(roundId);
+    const { data, error } = await supabase.from("seat_groups").select(groupSelect).eq("round_id", roundId)
+      .order("id").overrideTypes<GroupJoin[], { merge: false }>();
+    if (error) throw new Error(error.message);
+    return data.map(displayGroup);
+  });
+}
+export async function createGroup(roundId: number, request: GroupRequest) {
+  return run(async () => {
+    const { supabase } = await roundContext(roundId, true, true);
+    const { data, error } = await supabase.from("seat_groups").insert({
+      round_id: roundId, group_name: request.groupName, member_1_id: request.member_1_id,
+      member_2_id: request.member_2_id ?? null, member_3_id: request.member_3_id ?? null,
+    }).select().single();
+    if (error) throw new Error(error.message);
+    revalidatePath("/seats");
+    return data;
+  });
+}
+export async function getSeatsDataByRounds(roundIds: number[]) {
+  return run(async () => {
+    if (!Array.isArray(roundIds) || roundIds.length > 100) throw new Error("회차 목록이 올바르지 않습니다.");
+    const { status } = await requireAuth();
+    if (status !== "AUTHORIZED") throw new Error("로그인이 필요합니다.");
+    await Promise.all(roundIds.map((id) => roundContext(id)));
+    const supabase = await createClient();
+    const [groups, allocations] = await Promise.all([
+      supabase.from("seat_groups").select(groupSelect).in("round_id", roundIds).order("id")
+        .overrideTypes<GroupJoin[], { merge: false }>(),
+      supabase.from("seat_allocations").select(allocationSelect).in("round_id", roundIds).order("seat_code")
+        .overrideTypes<AllocationJoin[], { merge: false }>(),
+    ]);
+    if (groups.error) throw new Error(groups.error.message);
+    if (allocations.error) throw new Error(allocations.error.message);
+    return { groups: groups.data.map(displayGroup), allocations: allocations.data.map(displayAllocation) };
+  });
+}
+export async function getAllocationsByRound(roundId: number) {
+  return run(async () => {
+    const result = await getSeatsDataByRounds([roundId]);
+    if (!result.success) throw new Error(result.message);
+    return result.data.allocations;
+  });
+}
+export async function placeBid(request: BidRequest) {
+  return run(async () => {
+    validId(request.nextGroupId);
+    const { supabase } = await allocationContext(request.allocationId);
+    const { data, error } = await supabase.rpc("place_bid_with_shield", {
+      p_allocation_id: request.allocationId, p_next_group_id: request.nextGroupId,
+    });
+    if (error) throw new Error(error.message);
+    revalidatePath("/seats");
+    return data;
+  });
+}
+export async function gambleBid(request: GambleRequest) {
+  return run(async () => {
+    const { supabase } = await allocationContext(request.allocationId);
+    const { data, error } = await supabase.rpc("gamble_bid", { p_allocation_id: request.allocationId });
+    if (error) throw new Error(error.message);
+    revalidatePath("/seats");
+    return data as { record: SeatAllocationRow; isWin: boolean };
+  });
+}
+export async function assignDetailedSeat(request: DetailAssignRequest) {
+  return run(async () => {
+    const { supabase } = await allocationContext(request.allocationId);
+    const { data, error } = await supabase.rpc("assign_detailed_seat", {
+      p_allocation_id: request.allocationId, p_member_left_id: request.memberLeftId,
+      p_member_middle_id: request.memberMiddleId, p_member_right_id: request.memberRightId,
+    });
+    if (error) throw new Error(error.message);
+    revalidatePath("/seats");
+    return data;
+  });
+}
+async function updateAllocation(allocationId: number, update: Partial<SeatAllocationRow>) {
+  const { supabase } = await allocationContext(allocationId, true);
+  const { data, error } = await supabase.from("seat_allocations").update(update)
+    .eq("id", allocationId).select().single();
+  if (error) throw new Error(error.message);
+  revalidatePath("/seats");
+  return data;
+}
+export async function deleteAllocation(allocationId: number) {
+  return run(() => updateAllocation(allocationId, { group_id: null, member_left_id: null,
+    member_middle_id: null, member_right_id: null, bid_price: 0, updated_at: new Date().toISOString() }));
+}
+export async function toggleLockSeat(allocationId: number) {
+  return run(async () => {
+    const { supabase } = await allocationContext(allocationId, true);
+    const { data, error } = await supabase.from("seat_allocations").select("is_locked").eq("id", allocationId).single();
+    if (error) throw new Error(error.message);
+    return updateAllocation(allocationId, { is_locked: !data.is_locked });
+  });
+}
+export async function getHistoriesByRound(roundId: number) {
+  return run(async () => {
+    const { supabase } = await roundContext(roundId);
+    const { data, error } = await supabase.from("seat_bid_histories")
+      .select("*, actor:users!seat_bid_histories_user_id_fkey(username,mattermost_username)")
+      .eq("round_id", roundId).order("created_at", { ascending: false })
+      .overrideTypes<(SeatBidHistoryRow & { actor: Pick<Member, "username" | "mattermost_username"> | null })[], { merge: false }>();
+    if (error) throw new Error(error.message);
+    return data.map((row) => ({ ...row, user_name: row.actor?.username ?? "알 수 없음" }));
+  });
+}
+async function resetShields(roundId: number, emptyOnly: boolean) {
+  const { supabase } = await roundContext(roundId, true, true);
+  let query = supabase.from("seat_allocations").update({ updated_at: new Date().toISOString() }).eq("round_id", roundId);
+  if (emptyOnly) query = query.is("group_id", null);
+  const { error } = await query;
+  if (error) throw new Error(error.message);
+  revalidatePath("/seats");
+  return null;
+}
+export async function resetEmptyShield(roundId: number) { return run(() => resetShields(roundId, true)); }
+export async function resetAllShields(roundId: number) { return run(() => resetShields(roundId, false)); }
 export async function updatePriceForcefully(roundId: number, seatCode: string, newPrice: number) {
-  const supabase = await createClient();
-
-  const { error } = await supabase
-    .from("seat_allocations")
-    .update({ bid_price: newPrice, updated_at: new Date() })
-    .eq("round_id", roundId)
-    .eq("seat_code", seatCode);
-
-  if (error) return failure(error.message);
-  return { success: true as const, data: null };
+  return run(async () => {
+    if (!Number.isSafeInteger(newPrice) || newPrice < 0 || newPrice > 2147483647) throw new Error("올바른 금액을 입력해 주세요.");
+    const { supabase } = await roundContext(roundId, true, true);
+    const { data, error } = await supabase.from("seat_allocations")
+      .update({ bid_price: newPrice, updated_at: new Date().toISOString() })
+      .eq("round_id", roundId).eq("seat_code", seatCode).select("id").single();
+    if (error) throw new Error(error.message);
+    revalidatePath("/seats");
+    return data;
+  });
 }

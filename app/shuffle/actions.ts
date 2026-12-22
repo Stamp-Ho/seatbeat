@@ -10,12 +10,17 @@ export async function getShuffleData(requestedClassId?: number) {
   }
 
   const supabase = await createClient();
-  const { data: activeClasses, error: classesError } = await supabase
+  let classesQuery = supabase
     .from("classes")
     .select("id, generation, class_number")
     .eq("status", "ACTIVE")
     .order("generation", { ascending: false })
     .order("class_number", { ascending: true });
+  if (profile.role !== "super_admin") {
+    if (profile.class_id === null) throw new Error("소속 반이 지정되지 않았습니다.");
+    classesQuery = classesQuery.eq("id", profile.class_id);
+  }
+  const { data: activeClasses, error: classesError } = await classesQuery;
 
   if (classesError) {
     throw new Error(`추첨 대상 반 조회 실패: ${classesError.message}`);
@@ -61,7 +66,7 @@ export async function getShuffleData(requestedClassId?: number) {
     .select("id, username")
     .eq("class_id", classId)
     .eq("status", "ACTIVE")
-    .eq("member_type", "STUDENT")
+    .in("role", ["class_admin", "song_admin", "user"])
     .order("username", { ascending: true });
 
   if (usersError) {
@@ -71,8 +76,8 @@ export async function getShuffleData(requestedClassId?: number) {
   return { classes: availableClasses, classId, users };
 }
 
-export async function getTargetUsers() {
-  const { users } = await getShuffleData();
+export async function getTargetUsers(requestedClassId?: number) {
+  const { users } = await getShuffleData(requestedClassId);
   return users.map((user) => ({
     id: user.id,
     name: user.username,

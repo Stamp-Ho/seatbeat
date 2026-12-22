@@ -6,13 +6,11 @@ import { Dices, Sparkles } from "lucide-react";
 
 interface GambleModalProps {
   seatId: string;
-  userName: string;
   onClose: () => void;
 }
 
 export default function GambleModal({
   seatId,
-  userName,
   onClose
 }: GambleModalProps) {
   const [isSpinning, setIsSpinning] = useState(true);
@@ -44,7 +42,6 @@ export default function GambleModal({
         // 결과와 DB 변경은 서버에서 함께 결정한다.
         const result = await gambleBid({
           allocationId: Number(seatId),
-          userName
         });
         if (!result.success) {
           alert(`행운뽑기 실패: ${result.message}`);

@@ -10,12 +10,13 @@ type ShuffleData = Awaited<ReturnType<typeof getShuffleData>>;
 type ShuffleUser = ShuffleData["users"][number];
 type DrawResult = { order: number; name: string };
 
-export default function ShuffleMain({ role }: { role: UserRole }) {
-  const [classes, setClasses] = useState<ShuffleData["classes"]>([]);
-  const [selectedClassId, setSelectedClassId] = useState<number | null>(null);
-  const [users, setUsers] = useState<ShuffleUser[]>([]);
-  const [shuffledList, setShuffledList] = useState<DrawResult[]>([]);
-  const [isLoading, setIsLoading] = useState(true);
+export default function ShuffleMain({ role, initialData }: { role: UserRole; initialData: ShuffleData }) {
+  const [classes, setClasses] = useState<ShuffleData["classes"]>(initialData.classes);
+  const [selectedClassId, setSelectedClassId] = useState<number | null>(initialData.classId);
+  const [users, setUsers] = useState<ShuffleUser[]>(initialData.users);
+  const [shuffledList, setShuffledList] = useState<DrawResult[]>(() =>
+    initialData.users.map((user, index) => ({ order: index + 1, name: user.username })));
+  const [isLoading, setIsLoading] = useState(false);
   const [isShuffling, setIsShuffling] = useState(false);
   const [errorMessage, setErrorMessage] = useState("");
   const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
@@ -30,36 +31,12 @@ export default function ShuffleMain({ role }: { role: UserRole }) {
     setErrorMessage("");
   }, []);
 
-  useEffect(() => {
-    let active = true;
-    getShuffleData()
-      .then((data) => {
-        if (active) {
-          applyData(data);
-        }
-      })
-      .catch((error: unknown) => {
-        if (active) {
-          setErrorMessage(
-            error instanceof Error ? error.message : "추첨 정보를 불러오지 못했습니다.",
-          );
-        }
-      })
-      .finally(() => {
-        if (active) {
-          setIsLoading(false);
-        }
-      });
-
-    return () => {
-      active = false;
-      if (intervalRef.current) {
-        clearInterval(intervalRef.current);
-      }
-    };
-  }, [applyData]);
+  useEffect(() => () => {
+    if (intervalRef.current) clearInterval(intervalRef.current);
+  }, []);
 
   const handleClassChange = async (classId: number) => {
+    if (role !== "super_admin" || isLoading || isShuffling) return;
     const previousClassId = selectedClassId;
     setSelectedClassId(classId);
     setIsLoading(true);

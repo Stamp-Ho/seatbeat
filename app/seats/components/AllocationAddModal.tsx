@@ -16,10 +16,12 @@ import {
 import { LayoutGroup, motion } from "framer-motion";
 import { generateRingOrder, generateReverseRingOrder } from "../utils/order";
 import { getTargetUsers } from "../../shuffle/actions";
+import type { RoundMeta } from "../seatTypes";
 
 interface AllocationAddModalProps {
+  classId: number;
   onClose: () => void;
-  rounds: any[];
+  rounds: RoundMeta[];
   loadData: () => Promise<void>;
 }
 
@@ -30,42 +32,33 @@ interface GroupSlot {
   flatIndex: number;
 }
 
-const dateList = [
-  "07.20 ~ 07.31",
-  "08.03 ~ 08.14",
-  "08.17 ~ 08.28",
-  "08.31 ~ 09.11",
-  "09.14 ~ 10.02",
-  "10.05 ~ 10.23",
-  "10.26 ~ 11.06",
-  "11.09 ~ 11.20",
-  "11.23 ~ 12.04",
-];
 
 export default function AllocationAddModal({
+  classId,
   onClose,
   rounds,
   loadData
 }: AllocationAddModalProps) {
-  const initialNextRound = rounds.length + 1;
+  const initialNextRound = Math.max(0, ...rounds.map((round) => round.roundNumber)) + 1;
+  const [memberIdByName, setMemberIdByName] = useState<Record<string, number>>({});
   const [targetRound, setTargetRound] = useState<number>(initialNextRound);
   const [roundTitle, setRoundTitle] = useState(
-    `${targetRound}회차 (${dateList[targetRound - 1] || "2주 배정"})`
+    `${targetRound}회차 (2주 배정)`
   );
   const [isCreating, setIsCreating] = useState(false);
   const [isLoadingLast, setIsLoadingLast] = useState(false);
 
   const [numberPerGroup, setNumberPerGroup] = useState<number>(2); // 그룹당 인원 수
 
-  const [firstOrder, setFirstOrder] = useState<string[]>([]); // 첫 회차 순서 저장
   // 💡 1차원 배정 배열 관리 (커스텀 드래그/삭제용)
   const [flatMembers, setFlatMembers] = useState<
     { name: string; status: boolean }[]
-  >(() => firstOrder.flat().map((name) => ({ name, status: true })));
+  >([]);
 
   useEffect(() => {
     const getProfiles = async () => {
-      const users = await getTargetUsers();
+      const users: { id: number | null; name: string; role: "user" }[] = await getTargetUsers(classId);
+      setMemberIdByName(Object.fromEntries(users.map((user) => [user.name, user.id!])));
       if (users.length % 2 == 1)
         users.push({ name: "빈자리", id: null, role: "user" });
       setFlatMembers(
@@ -74,14 +67,9 @@ export default function AllocationAddModal({
           status: p.name == "빈자리" ? false : true
         }))
       );
-      setFirstOrder(users.map((p) => p?.name));
-
-      setRingOrder(generateRingOrder(users.length));
-      //console.log(generateRingOrder(users.length));
-      setReverseRingOrder(generateReverseRingOrder(users.length));
     };
     getProfiles();
-  }, []);
+  }, [classId]);
 
   // 💡 커스텀 편집 모드 토글
   const [isCustomMode, setIsCustomMode] = useState(false);
@@ -90,23 +78,12 @@ export default function AllocationAddModal({
 
   // 💡 기본 1회차 순서 (별도의 수정이 없다면 이름 순서)
 
-  const [ringOrder, setRingOrder] = useState<number[]>(
-    generateRingOrder(firstOrder.length)
-  );
-  const [reverseRingOrder, setReverseRingOrder] = useState<number[]>(
-    generateReverseRingOrder(firstOrder.length)
-  );
-
-  useEffect(() => {
-    if (flatMembers.length % 2 === 1) {
-      setFlatMembers((prev) => [...prev, { name: "빈자리", status: false }]);
-    }
-
-    setRingOrder(generateRingOrder(flatMembers.length));
-    setReverseRingOrder(generateReverseRingOrder(flatMembers.length));
-  }, [flatMembers]);
+  const slotCount = flatMembers.length + flatMembers.length % 2;
+  const ringOrder = generateRingOrder(slotCount);
+  const reverseRingOrder = generateReverseRingOrder(slotCount);
 
   function rotateOrder(baseList: string[], rotateRight: boolean): string[] {
+    if (baseList.length % 2 === 1) baseList = [...baseList, "빈자리"];
     const n = baseList.length;
     const result: string[] = [];
 
@@ -137,7 +114,7 @@ export default function AllocationAddModal({
 
   const handleRoundChange = (newRound: number) => {
     setTargetRound(newRound);
-    setRoundTitle(`${newRound}회차 (${dateList[newRound - 1] || "2주 배정"})`);
+    setRoundTitle(`${newRound}회차 (2주 배정)`);
   };
   // 회차 변경시 자동 링 회전 목록 업데이트 (커스텀 모드가 아닐 때만)
   const handleRotateRight = (rotateRight: boolean) => {
@@ -156,7 +133,7 @@ export default function AllocationAddModal({
     }
 
     setTargetRound(newRound);
-    setRoundTitle(`${newRound}회차 (${dateList[newRound - 1] || "2주 배정"})`);
+    setRoundTitle(`${newRound}회차 (2주 배정)`);
 
     // 링 계산 반영
     const newPairs = generateCustomShiftPairs(
@@ -197,15 +174,15 @@ export default function AllocationAddModal({
       const latestRoundSeats = groups.reduce(
         (
           members: string[],
-          group: { member_1?: string; member_2?: string }
+          group: { member_1?: string | null; member_2?: string | null; member_3?: string | null }
         ) => {
           if (group.member_1) members.push(group.member_1);
           if (group.member_2) members.push(group.member_2);
+          if (group.member_3) members.push(group.member_3);
           return members;
         },
         [] as string[]
       );
-      setFirstOrder(latestRoundSeats.map((name: string) => name));
 
       if (latestRoundSeats.length > 0) {
         setFlatMembers(
@@ -215,16 +192,16 @@ export default function AllocationAddModal({
           }))
         );
         setIsCustomMode(true); // 불러온 후 커스텀 모드로 전환
-        setTargetRound(latestRound.roundNumber);
+        setTargetRound(initialNextRound);
         setRoundTitle(
-          `${latestRound.roundNumber}회차 (${dateList[latestRound.roundNumber - 1] || "2주 배정"})`
+          `${initialNextRound}회차 (2주 배정)`
         );
         alert(
           `최신(${latestRound.roundNumber}회차) 데이터를 성공적으로 불러왔습니다!`
         );
       }
-    } catch (err: any) {
-      alert(`불러오기 실패: ${err.message}`);
+    } catch (err: unknown) {
+      alert(`불러오기 실패: ${err instanceof Error ? err.message : "처리 중 오류가 발생했습니다."}`);
     } finally {
       setIsLoadingLast(false);
     }
@@ -283,18 +260,13 @@ export default function AllocationAddModal({
   const currentGroups: GroupSlot[][] =
     numberPerGroup === 3
       ? (() => {
-          const realCount = flatMembers.filter((m) => m.status).length;
-          const groupCount = Math.max(1, Math.ceil(realCount / 3));
-          const seed = flatPairs.slice(0, groupCount);
-          const leftover = flatPairs
-            .slice(groupCount)
-            .flat()
-            .filter((slot) => slot.status);
-
-          return seed.map((pair, i) => [
-            pair[0],
-            pair[1],
-            leftover[i] || { name: "빈자리", status: false, flatIndex: -1 }
+          const activeSlots = flatPairs.flat().filter((slot) => slot.status);
+          const groupCount = Math.ceil(activeSlots.length / 3);
+          const empty = { name: "빈자리", status: false, flatIndex: -1 };
+          return Array.from({ length: groupCount }, (_, index) => [
+            activeSlots[index * 2] ?? empty,
+            activeSlots[index * 2 + 1] ?? empty,
+            activeSlots[groupCount * 2 + index] ?? empty,
           ]);
         })()
       : flatPairs;
@@ -306,22 +278,25 @@ export default function AllocationAddModal({
     setIsCreating(true);
     try {
       const result = await createRound({
+        classId,
         round: targetRound,
         title: roundTitle,
         peoplePerGroup: numberPerGroup,
         isGambleEnabled: true,
         initialGroups: currentGroups
           .filter((group) => group.some((member) => member.status))
-          .map((group, index) => ({
-            groupName:
-              group
-                .filter((member) => member.status)
-                .map((member) => member.name)
-                .join(", ") || `${index + 1}조`,
-            member_1: group[0]?.status ? group[0].name : undefined,
-            member_2: group[1]?.status ? group[1].name : undefined,
-            member_3: group[2]?.status ? group[2].name : undefined
-          }))
+          .map((group, index) => {
+            const members = group.filter((member) => member.status);
+            if (members.some((member) => !memberIdByName[member.name])) {
+              throw new Error("현재 반의 활성 학생 목록을 확인한 뒤 다시 생성해 주세요.");
+            }
+            return {
+              groupName: members.map((member) => member.name).join(", ") || `${index + 1}조`,
+              member_1_id: memberIdByName[members[0].name],
+              member_2_id: members[1] ? memberIdByName[members[1].name] : null,
+              member_3_id: members[2] ? memberIdByName[members[2].name] : null,
+            };
+          })
       });
 
       if (!result.success) {
@@ -331,8 +306,8 @@ export default function AllocationAddModal({
 
       onClose();
       await loadData();
-    } catch (err: any) {
-      alert(`생성 실패: ${err.message}`);
+    } catch (err: unknown) {
+      alert(`생성 실패: ${err instanceof Error ? err.message : "처리 중 오류가 발생했습니다."}`);
     } finally {
       setIsCreating(false);
     }
