@@ -32,7 +32,7 @@ export default async function MainPage() {
   let linkQuery = supabase
     .from("dashboard_links")
     .select("id, class_id, title, url, description, display_order")
-    .order("display_order", { ascending: true });
+    .order("display_order", { ascending: true }).order("id");
 
   if (profile.role !== "super_admin") {
     if (profile.class_id === null) {

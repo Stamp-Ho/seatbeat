@@ -17,6 +17,33 @@ async function requireLinkManager() {
   return profile;
 }
 
+export async function reorderDashboardLinks(classId: number | null, linkIds: number[]) {
+  const profile = await requireLinkManager();
+  if ((classId !== null && (!Number.isSafeInteger(classId) || classId < 1)) ||
+      !Array.isArray(linkIds) || !linkIds.length ||
+      linkIds.some((id) => !Number.isSafeInteger(id) || id < 1) ||
+      new Set(linkIds).size !== linkIds.length) {
+    throw new Error("올바르지 않은 링크 목록입니다.");
+  }
+  if (profile.role !== "super_admin" && (classId === null || classId !== profile.class_id)) {
+    throw new Error("담당 반의 링크만 변경할 수 있습니다.");
+  }
+  if (classId !== null) await requireClassAccess(classId, { write: true });
+  const supabase = await createClient();
+  const { error } = await supabase.rpc("reorder_dashboard_links", {
+    p_class_id: classId,
+    p_link_ids: linkIds,
+  });
+  if (error) {
+    if (error.code === "PGRST202") {
+      throw new Error("Supabase에서 9_dashboard_link_order.sql을 먼저 적용해 주세요.");
+    }
+    throw new Error(`순서 저장 실패: ${error.message}`);
+  }
+  revalidatePath("/");
+  revalidatePath("/admin");
+}
+
 export async function createDashboardLink(formData: {
   title: string;
   url: string;

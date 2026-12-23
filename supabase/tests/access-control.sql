@@ -216,8 +216,53 @@ SELECT pg_temp.assert_true(global.place_bid_with_shield(950001, 940002)->>'notif
 RESET ROLE;
 SELECT pg_temp.assert_true((SELECT count(*) = 1 FROM global.seat_loss_notifications), 'empty seat placement leaves notification count unchanged');
 
+-- Link reorder is atomic, complete, scoped and authenticated.
+DELETE FROM global.dashboard_links;
+INSERT INTO global.dashboard_links(id,class_id,title,url,display_order) OVERRIDING SYSTEM VALUE VALUES
+  (970001,910001,'first','https://example.com',10),
+  (970002,910001,'second','https://example.com',20),
+  (970003,910002,'other','https://example.com',10),
+  (970004,NULL,'common first','https://example.com',10),
+  (970005,NULL,'common second','https://example.com',20);
+SET LOCAL ROLE anon;
+SELECT pg_temp.expect_error('SELECT global.reorder_dashboard_links(910001, ARRAY[970002,970001]::bigint[])', '42501');
+RESET ROLE;
+SELECT set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000004', true);
+SET LOCAL ROLE authenticated;
+SELECT pg_temp.expect_error('SELECT global.reorder_dashboard_links(910001, ARRAY[970002,970001]::bigint[])', '42501');
+RESET ROLE;
+SELECT set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000003', true);
+SET LOCAL ROLE authenticated;
+SELECT global.reorder_dashboard_links(910001, ARRAY[970002,970001]::bigint[]);
+SELECT pg_temp.assert_true((SELECT array_agg(id ORDER BY display_order) = ARRAY[970002,970001]::bigint[] FROM global.dashboard_links WHERE class_id=910001), 'teacher reorders own scope');
+SELECT pg_temp.expect_error('SELECT global.reorder_dashboard_links(NULL, ARRAY[970005,970004]::bigint[])', '42501');
+SELECT pg_temp.expect_error('SELECT global.reorder_dashboard_links(910002, ARRAY[970003]::bigint[])', '42501');
+SELECT pg_temp.expect_error('SELECT global.reorder_dashboard_links(910001, ARRAY[970001]::bigint[])', '22023');
+SELECT pg_temp.expect_error('SELECT global.reorder_dashboard_links(910001, ARRAY[970001,970001]::bigint[])', '22023');
+SELECT pg_temp.expect_error('SELECT global.reorder_dashboard_links(910001, ARRAY[970001,970003]::bigint[])', '22023');
+SELECT pg_temp.expect_error('SELECT global.reorder_dashboard_links(910001, ARRAY[970001,999999]::bigint[])', '22023');
+SELECT pg_temp.expect_error('SELECT global.reorder_dashboard_links(910001, ARRAY[970001,NULL]::bigint[])', '22023');
+SELECT pg_temp.expect_error('SELECT global.reorder_dashboard_links(910001, ARRAY[]::bigint[])', '22023');
+SELECT pg_temp.assert_true((SELECT display_order=1 FROM global.dashboard_links WHERE id=970002), 'invalid lists leave order unchanged');
+RESET ROLE;
+UPDATE global.users SET status='INACTIVE' WHERE id=920003;
+SET LOCAL ROLE authenticated;
+SELECT pg_temp.expect_error('SELECT global.reorder_dashboard_links(910001, ARRAY[970001,970002]::bigint[])', '42501');
+RESET ROLE;
+UPDATE global.users SET status='ACTIVE' WHERE id=920003;
+SELECT set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000001', true);
+SET LOCAL ROLE authenticated;
+SELECT global.reorder_dashboard_links(NULL, ARRAY[970005,970004]::bigint[]);
+SELECT global.reorder_dashboard_links(910002, ARRAY[970003]::bigint[]);
+SELECT pg_temp.assert_true((SELECT array_agg(id ORDER BY display_order) = ARRAY[970005,970004]::bigint[] FROM global.dashboard_links WHERE class_id IS NULL), 'super reorders common links');
+SELECT pg_temp.assert_true((SELECT display_order=1 FROM global.dashboard_links WHERE id=970002), 'other scopes retain order');
+RESET ROLE;
+
 -- Archiving keeps reads available and blocks writes even with owner privileges.
 UPDATE global.classes SET status = 'ARCHIVED' WHERE id = 910001;
+SET LOCAL ROLE authenticated;
+SELECT pg_temp.expect_error('SELECT global.reorder_dashboard_links(910001, ARRAY[970001,970002]::bigint[])', '42501');
+RESET ROLE;
 SELECT pg_temp.expect_error($sql$UPDATE global.users SET status = 'INACTIVE' WHERE id = 920004$sql$, '23514');
 SELECT pg_temp.expect_error($sql$UPDATE global.dashboard_links SET title = 'changed' WHERE class_id = 910001$sql$, '23514');
 SELECT pg_temp.expect_error('UPDATE global.seat_rounds SET is_closed = true WHERE id = 930001', '23514');
