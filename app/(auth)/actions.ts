@@ -3,7 +3,7 @@
 
 import { createClient } from '@/utils/supabase/server';
 import { revalidatePath } from 'next/cache';
-import { getVirtualEmail } from '@/utils/auth/virtual-email';
+import { createAdminClient } from '@/utils/supabase/admin';
 
 export async function getUsers() {
 	const supabase = await createClient();
@@ -27,8 +27,23 @@ export async function loginWithName(formData: FormData) {
 	}
 
 	const supabase = await createClient();
+	// Names may change after registration; Auth keeps the original login email.
+	// Keep this lookup server-side and return the same error for unknown names.
+	const admin = createAdminClient();
+	const { data: account, error: accountError } = await admin
+		.from('users')
+		.select('email, auth_user_id')
+		.eq('username', name)
+		.maybeSingle();
+	if (accountError) {
+		console.error('Failed to resolve login account:', accountError.code);
+		return { error: '계정을 확인하지 못했습니다. 잠시 후 다시 시도해 주세요.' };
+	}
+	if (!account?.email || !account.auth_user_id) {
+		return { error: '이름 또는 비밀번호를 확인해 주세요.' };
+	}
 	const { error: signInError } = await supabase.auth.signInWithPassword({
-		email: getVirtualEmail(name),
+		email: account.email,
 		password,
 	});
 	if (signInError) {
@@ -39,7 +54,7 @@ export async function loginWithName(formData: FormData) {
 		data: { user },
 		error: userError,
 	} = await supabase.auth.getUser();
-	if (userError || !user) {
+	if (userError || !user || user.id !== account.auth_user_id) {
 		const { error: signOutError } = await supabase.auth.signOut();
 		if (signOutError) {
 			throw new Error(`Failed to clear invalid session: ${signOutError.message}`);
