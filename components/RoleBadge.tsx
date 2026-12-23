@@ -10,9 +10,9 @@ const styles = {
   user: { icon: UserRound, color: "bg-slate-100 text-slate-600 border-slate-200" },
 };
 
-export default function RoleBadge({ role }: { role: UserRole }) {
+export default function RoleBadge({ role, compact = false }: { role: UserRole; compact?: boolean }) {
   const { icon: Icon, color } = styles[role];
-  return <span className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border px-2 py-1 text-xs font-semibold ${color}`}>
-    <Icon aria-hidden="true" className="h-3.5 w-3.5" />{roleLabels[role]}
+  return <span className={`inline-flex items-center whitespace-nowrap rounded-full border py-1 font-semibold ${compact ? "gap-1 px-1.5 text-[11px]" : "gap-1.5 px-2 text-xs"} ${color}`}>
+    <Icon aria-hidden="true" className={compact ? "h-3 w-3 shrink-0" : "h-3.5 w-3.5 shrink-0"} />{roleLabels[role]}
   </span>;
 }
