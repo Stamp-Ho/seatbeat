@@ -167,11 +167,11 @@ export default function UserManagementTable({
           </p>
         )}
       </header>
-      <div className="min-h-0 flex-1 overflow-auto overscroll-contain pl-4">
-        <table className="w-full min-w-[692px] table-fixed text-left text-xs">
+      <div className="min-h-0 flex-1 overflow-auto overscroll-contain">
+        <table className="w-full min-w-[692px] table-fixed text-left text-xs [&_tr>th:first-child]:pl-4 [&_tr>td:first-child]:pl-4">
           <colgroup>
-            <col className="w-11" /><col className="w-10" /><col className="w-20" />
-            <col className="w-[92px]" /><col className="w-[232px]" />
+            <col className="w-14" /><col className="w-10" /><col className="w-20" />
+            <col className="w-[92px]" /><col className="w-[220px]" />
             <col className="w-[60px]" /><col className="w-36" />
           </colgroup>
           <thead className="sticky top-0 z-10 bg-slate-50 text-xs text-slate-500">
